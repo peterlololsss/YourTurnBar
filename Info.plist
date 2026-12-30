@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleName</key><string>YourTurnBar</string>
+    <key>CFBundleDisplayName</key><string>YourTurnBar</string>
+    <key>CFBundleIdentifier</key><string>io.github.peterlololsss.YourTurnBar</string>
+    <key>CFBundleExecutable</key><string>YourTurnBar</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>YourTurnBar reads the apps of ChatGPT Dot, Meta Muse and Google Gemini and the menu of Claude Duet. It sends and presses there what you choose, and can open Dot, Muse and Gemini for a moment while you are idle.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>YourTurnBar listens only while you use its own dictation. The sound stays on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>YourTurnBar turns your speech into text on this Mac when you use its own dictation.</string>
+</dict>
+</plist>

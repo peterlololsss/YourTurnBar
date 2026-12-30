@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem in ChatGPT, Muse, Gemini or Claude Duet itself
+    url: https://github.com/peterlololsss/YourTurnBar/blob/main/docs/COVERAGE.md
+    about: YourTurnBar is not made by these vendors. Check here whether YourTurnBar supports what you need, and contact the vendor about its app.

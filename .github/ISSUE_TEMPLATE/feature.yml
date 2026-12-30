@@ -1,0 +1,20 @@
+name: Feature request
+description: Something YourTurnBar should do, or an agent it should support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+  - type: textarea
+    id: agent
+    attributes:
+      label: For a new agent
+      description: Does it have a Mac app with its own menu bar item? What does it ask of you during a day?

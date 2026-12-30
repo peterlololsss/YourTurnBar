@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: Build and test
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: sw_vers && xcodebuild -version && swift --version
+      - name: Format
+        run: swift format lint --strict --parallel --recursive Package.swift Sources Tests
+      - name: Build
+        run: swift build --build-tests
+      - name: Test
+        run: swift test --skip-build --parallel --num-workers 6
+      - name: Bundle
+        run: ./Scripts/build-app.sh
+      - name: Bundle holds no build paths and only an ad hoc signature
+        run: |
+          app=dist/YourTurnBar.app
+          codesign --verify --strict "$app"
+          codesign -dvv "$app" 2>&1 | grep -q '^Signature=adhoc'
+          if LC_ALL=C grep -aqF "$HOME" "$app/Contents/MacOS/YourTurnBar"; then
+            echo "::error::The executable contains a home folder path"
+            exit 1
+          fi

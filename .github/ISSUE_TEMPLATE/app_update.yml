@@ -1,0 +1,38 @@
+name: An agent's app changed
+description: YourTurnBar shows "Unsupported version", or stopped reading an agent after an update
+labels: [app-update]
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Remove names, messages and file paths from text and screenshots.
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options: [ChatGPT Dot, Meta Muse, Google Gemini, Claude Duet]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: New version of the app
+      placeholder: Gemini 1.160.0
+    validations:
+      required: true
+  - type: input
+    id: last
+    attributes:
+      label: Last version that worked, if you know it
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and system language
+      placeholder: macOS 27.3.1, English
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What does YourTurnBar show now?
+    validations:
+      required: true

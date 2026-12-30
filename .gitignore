@@ -1,0 +1,14 @@
+.build/
+.swiftpm/
+dist/
+DerivedData/
+*.xcodeproj
+xcuserdata/
+.DS_Store
+
+# Signing material never belongs in the repository
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+.env
