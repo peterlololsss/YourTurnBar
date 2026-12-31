@@ -101,7 +101,7 @@ public enum Wording {
         var offersVendor: Bool
     }
 
-    static func problem(_ reason: UnreadableReason, _ agent: AgentIdentity) -> Problem {
+    static func problem(_ reason: UnreadableReason, _ agent: AgentIdentity, conversationName: String? = nil) -> Problem {
         let name = agent.name, app = agent.vendorAppName
         switch reason {
         case .notRunning:
@@ -129,6 +129,16 @@ public enum Wording {
             return Problem(
                 title: "Menu can’t be read",
                 text: "The menu bar icon is probably off. Turn it on in System Settings › Menu Bar. No restart is needed.",
+                offersRetry: true, offersVendor: true)
+        case .duetChannelUnavailable:
+            return Problem(
+                title: "Duet conversation window not available",
+                text: "Reconnect to reopen \(conversationName ?? "Everything") in Claude Duet. The window can stay in the background.",
+                offersRetry: true, offersVendor: true)
+        case .interfaceChanged(code: "duet-message-rows"):
+            return Problem(
+                title: "Some Duet messages can’t be read",
+                text: "YourTurnBar shows the messages and details it could read. Some items are still incomplete.",
                 offersRetry: true, offersVendor: true)
         case .interfaceChanged:
             return Problem(
@@ -179,6 +189,7 @@ public enum Wording {
         case .vendorWindowOnScreen: return "The \(app) window is open."
         case .dialogOpen: return "A dialog in \(app) blocks input."
         case .foreignDraft: return "\(app) has unsent text that was not written here."
+        case .stagedDraftUnverified: return "Send was not pressed. Check whether a draft was left in Duet."
         case .audioInUse: return "The microphone is in use."
         case .controlNotFound: return "The button was not found in \(app)."
         case .controlDisabled: return "The button in \(app) is disabled."
@@ -246,7 +257,7 @@ public enum Wording {
     }
     private static func quits(_ name: String) -> String { "No messages from \(name) arrive until \(name) is started again." }
 
-    /// The times are measured.
+    /// Measured on 2026-12-25, for Gemini on 2026-12-28.
     static func preparing(_ agent: AgentIdentity) -> String {
         agent.id == .gemini
             ? "Preparing shows Gemini for about 0.4 s (1 s if minimized)."
@@ -260,7 +271,7 @@ public enum Wording {
     static let sendingWhileBusy = "A message sent now may be lost."
     static let startsByItself = "Preparation starts automatically after about 20 s without input while YourTurnBar’s panel is closed."
 
-    /// It is the active app for 0.4 to 0.5 s. Out of the Dock its window is on top 0.6 to 0.8 s before that.
+    /// It is the active app for 0.4 to 0.5 s. Out of the Dock its window is on top 0.6 to 0.8 s before that (round 20).
     static let waking = "Reconnecting shows Muse for about 0.5 s (1 s if minimized) and takes keyboard focus for about 0.5 s."
     static let isWaking = "Reconnecting…"
     static let wakesByItself = "Reconnecting starts automatically after about 20 s without input while YourTurnBar’s panel is closed."

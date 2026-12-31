@@ -55,6 +55,8 @@ public struct CardState: Hashable, Sendable, Identifiable {
 public enum QueueHold: Hashable, Sendable {
     case waitingForReply
     case waitingForWarmUp
+    /// The vendor is ready for input and the queued draft needs a fresh user click.
+    case awaitingConfirmation
     /// The agent asked something after the message was written. Sending could count as the answer.
     case agentAskedMeanwhile
     /// Sending from the queue failed. The user decides.
@@ -78,7 +80,7 @@ public enum SendPhase: Hashable, Sendable {
 
 public enum AttentionKind: Int, Comparable, Hashable, Sendable {
     // In order of importance
-    case approval, choice, question, handOff, uncertain, blocked, failed, stuck, newReply
+    case approval, choice, question, handOff, uncertain, blocked, failed, stuck, newReply, draftReady
     public static func < (a: AttentionKind, b: AttentionKind) -> Bool { a.rawValue < b.rawValue }
     /// New replies are news. Everything else waits for the user.
     public var needsUser: Bool { self != .newReply && self != .stuck }
@@ -127,6 +129,8 @@ public enum Preparation: Hashable, Sendable {
 /// Everything the UI shows for one agent. The UI reads nothing else.
 public struct AgentState: Hashable, Sendable, Identifiable {
     public var identity: AgentIdentity
+    /// A channel explicitly selected for the life of this session.
+    public var conversationName: String?
     public var link: AgentLink = .connecting
     /// Last time something of the conversation, or everything there is, was read. Show it whenever `link` has a problem.
     public var lastReadAt: Date?
@@ -172,6 +176,9 @@ public enum AttentionRules {
         for card in state.cards where card.card.kind != .reference {
             switch card.progress {
             case .open, .submitting: break
+            case .looksAnswered where card.card.continuityKey != nil:
+                // With insufficient transcript evidence, offer a way to open the native question.
+                break
             case .looksAnswered(let record) where record.role == nil && card.card.kind == .handOff:
                 // The user put it aside. Drawing it anew, for example after a restart, is no news.
                 continue
@@ -198,13 +205,20 @@ public enum AttentionRules {
         let decidesOnCard = result.contains { $0.kind == .approval || $0.kind == .choice }
         var questionID: UUID?
         if !decidesOnCard, let last = state.items.last, last.looksLikeQuestion, !last.isSettled,
-            !state.cards.contains(where: { $0.card.body == last.text && isAnswered($0.progress) })
+            !state.cards.contains(where: { card in
+                guard card.card.body == last.text else { return false }
+                if case .looksAnswered = card.progress, card.card.continuityKey != nil { return true }
+                return isAnswered(card.progress)
+            })
         {
             add(.question, since: last.seenAt, item: last.id, isTimeKnown: last.isTimeKnown)
             questionID = last.id
         }
         if case .uncertain(let message) = state.send {
             add(.uncertain, since: state.items.first { $0.id == message.id }?.seenAt ?? .distantPast, item: message.id)
+        }
+        if case .queued(let draft, .awaitingConfirmation) = state.send {
+            add(.draftReady, since: .distantPast, item: draft.id, isTimeKnown: false)
         }
         // One notice per message. A "Try again" card says the same and has the button.
         if let item = state.items.last(where: { $0.author == .user }), item.isUnconfirmed, !item.isSettled,

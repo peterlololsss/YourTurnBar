@@ -295,6 +295,8 @@ struct CappedStack: Layout {
         var minimum: CGFloat
         /// At least this high while there is room, even with little inside.
         var ideal: CGFloat = 0
+        /// Fixed ideal when measuring every child of a scroll view cannot affect its allocation.
+        var measuredIdeal: CGFloat? = nil
     }
     struct Flexible: LayoutValueKey { static let defaultValue: Flex? = nil }
     /// A line that comes and goes. It must not push anything away from under the pointer: with room left it stands
@@ -306,7 +308,9 @@ struct CappedStack: Layout {
     private func rows(_ subviews: Subviews, width: CGFloat, limit: CGFloat?) -> [(view: LayoutSubview, height: CGFloat)] {
         let limit = min(maxHeight, limit ?? maxHeight)
         func ideal(_ view: LayoutSubview) -> CGFloat {
-            max(view[Flexible.self]?.ideal ?? 0, view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+            let flex = view[Flexible.self]
+            if let measured = flex?.measuredIdeal { return measured }
+            return max(flex?.ideal ?? 0, view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
         }
         let others = subviews.filter { !$0[Notice.self] }, flex = others.map { $0[Flexible.self] }, ideals = others.map(ideal)
         func rows(to limit: CGFloat) -> [(view: LayoutSubview, height: CGFloat)] {

@@ -14,6 +14,8 @@ public enum UnreadableReason: Hashable, Sendable {
     case paused
     /// The menu cannot be read, for example after a restart with the icon hidden (Duet).
     case menuUnavailable
+    /// Duet runs, but the configured channel does not have a unique native window.
+    case duetChannelUnavailable
     /// The process answers but the expected structure is missing. Usually a vendor update.
     /// `code` names the check that failed. It never holds vendor text.
     case interfaceChanged(code: String)
@@ -68,15 +70,18 @@ public struct ObservedMessage: Hashable, Sendable {
     public var layout: MessageLayout?
     /// A request: its plain words are shown, also if an earlier reading had a layout.
     public var isPlain: Bool
+    /// The vendor may expose text while a separate row with its formatting is outside the viewport.
+    public var retainsLayoutWhenMissing: Bool
     public init(
         text: String, author: MessageAuthor, formerly: [String] = [], layout: MessageLayout? = nil,
-        isPlain: Bool = false
+        isPlain: Bool = false, retainsLayoutWhenMissing: Bool = false
     ) {
         self.text = text
         self.author = author
         self.formerly = formerly
         self.layout = layout
         self.isPlain = isPlain
+        self.retainsLayoutWhenMissing = retainsLayoutWhenMissing
     }
 }
 
@@ -88,9 +93,18 @@ public struct MessageWindow: Hashable, Sendable {
     /// second reply with exactly the same text as the last stored one. Set it in one reading per
     /// arrival only, the first one that holds the reply. Otherwise the reply is stored twice.
     public var newArrival: Bool
-    public init(_ messages: [ObservedMessage], newArrival: Bool = false) {
+    /// Treat the first import in an empty archive as history. Later imports can contain new arrivals.
+    public var importsHistory: Bool
+    /// The source verified the display order and that this window includes the newest message.
+    public var reconcilesLatestOrder: Bool
+    public init(
+        _ messages: [ObservedMessage], newArrival: Bool = false, importsHistory: Bool = false,
+        reconcilesLatestOrder: Bool = false
+    ) {
         self.messages = messages
         self.newArrival = newArrival
+        self.importsHistory = importsHistory
+        self.reconcilesLatestOrder = reconcilesLatestOrder
     }
 }
 
@@ -138,6 +152,11 @@ public enum SendLock: Hashable, Sendable {
 /// One complete observation. A backend yields a new one whenever anything changed and at the latest by `nextReadingBy`.
 public struct AgentReading: Hashable, Sendable {
     public var agent: AgentID
+    /// Present when a two-source backend needs to detect that one source still describes an old process.
+    public var sourceProcessID: Int32?
+    /// Duet has a settled transcript tail. A queued draft is ready for the user's review.
+    /// The driver checks this snapshot again if the user chooses Send.
+    public var queuedSendToken: UUID?
     public var capturedAt: Date
     /// If no newer reading arrives by then, AgentSession marks the agent as stale.
     public var nextReadingBy: Date

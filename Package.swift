@@ -20,7 +20,7 @@ let package = Package(
         .target(name: "GeminiAgent", dependencies: ["AgentCore", "AXKit"]),
         // Reads the menu of Claude Duet's menu bar item and presses its rows.
         .target(name: "AgentMenus"),
-        .target(name: "DuetAgent", dependencies: ["AgentCore", "AgentMenus"]),
+        .target(name: "DuetAgent", dependencies: ["AgentCore", "AgentMenus", "AXKit"]),
         // SwiftUI panel and view models. Knows only AgentCore, never a vendor target.
         .target(name: "AgentUI", dependencies: ["AgentCore"]),
         .executableTarget(
@@ -34,7 +34,7 @@ let package = Package(
         .testTarget(name: "MuseAgentTests", dependencies: ["MuseAgent"]),
         .testTarget(name: "GeminiAgentTests", dependencies: ["GeminiAgent"]),
         .testTarget(name: "AgentMenusTests", dependencies: ["AgentMenus"]),
-        .testTarget(name: "DuetAgentTests", dependencies: ["DuetAgent"]),
+        .testTarget(name: "DuetAgentTests", dependencies: ["DuetAgent", "AXKit"]),
         .testTarget(name: "AgentUITests", dependencies: ["AgentUI"]),
         .testTarget(name: "YourTurnBarTests", dependencies: ["YourTurnBar", "AgentCore"]),
     ]

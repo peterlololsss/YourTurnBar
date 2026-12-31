@@ -10,11 +10,11 @@ import MuseAgent
 /// never passed in here, so for Duet no DuetAdapter exists then.
 enum Backends {
     @MainActor
-    static func make(_ agent: AgentID, dot: DotOpener) -> any AgentBackend {
+    static func make(_ agent: AgentID, dot: DotOpener, duetChannel: String = "everything") -> any AgentBackend {
         switch agent {
         case .dot: return dot.make()
         case .muse: return MuseAgent()
-        case .duet: return DuetAgent(menu: DuetAdapter())
+        case .duet: return DuetAgent(menu: DuetAdapter(), conversation: DuetConversation(channel: duetChannel))
         case .gemini: return GeminiAgent()
         default: preconditionFailure("unknown agent")
         }

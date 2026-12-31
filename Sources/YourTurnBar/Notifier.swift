@@ -106,6 +106,7 @@ final class Notifier: NSObject {
         case .failed: return "\(agent.name): task failed"
         case .stuck: return "\(agent.name): working longer than usual"
         case .newReply: return "\(agent.name): new reply"
+        case .draftReady: return "\(agent.name): draft ready for review"
         }
     }
 

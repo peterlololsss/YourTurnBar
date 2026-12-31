@@ -77,6 +77,7 @@ extension AXNode {
         _ root: AXElement, maxDepth: Int = 60, maxNodes: Int = 20_000, limit: TimeInterval = 5,
         isCancelled: () -> Bool = { false },
         childLimit: (AXNode) -> Int? = { _ in nil },
+        orderChildren: ((AXNode, [AXElement]) -> [AXElement])? = nil,
         prune: (AXNode) -> Bool = { _ in false }
     ) -> AXCapture? {
         let end = ProcessInfo.processInfo.systemUptime + limit
@@ -112,8 +113,15 @@ extension AXNode {
                 if !below.isEmpty { isComplete = false }
                 return node
             }
-            let selected = childLimit(node).map { below.suffix(max(0, $0)) } ?? below[...]
-            node.children = selected.compactMap { copy(AXElement(raw: $0, timeout: element.timeout), depth + 1) }
+            if let orderChildren {
+                let children = below.map { AXElement(raw: $0, timeout: element.timeout) }
+                let ordered = orderChildren(node, children)
+                let selected = childLimit(node).map { ordered.suffix(max(0, $0)) } ?? ordered[...]
+                node.children = selected.compactMap { copy($0, depth + 1) }
+            } else {
+                let selected = childLimit(node).map { below.suffix(max(0, $0)) } ?? below[...]
+                node.children = selected.compactMap { copy(AXElement(raw: $0, timeout: element.timeout), depth + 1) }
+            }
             return node
         }
 

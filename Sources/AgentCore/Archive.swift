@@ -69,12 +69,14 @@ public struct AnsweredCard: Codable, Hashable, Sendable {
     public var cardID: String
     public var fingerprint: String
     public var baseFingerprint: String
-    /// nil = the user put the card aside without pressing anything ("Mark as Done" or "Dismiss").
+    /// nil = the user put the card aside without pressing anything ("Mark as Done").
     public var role: OptionRole?
     public var optionID: String?
     public var answeredAt: Date
     public var isCertain: Bool
     public var staysAfterAnswer: Bool
+    public var continuityKey: String?
+    public var duetTurn: DuetTurn?
 
     public init(card: ActionCard, option: CardOption?, answeredAt: Date, isCertain: Bool) {
         cardID = card.id
@@ -83,6 +85,8 @@ public struct AnsweredCard: Codable, Hashable, Sendable {
         role = option?.role
         optionID = option?.id
         staysAfterAnswer = card.staysAfterAnswer
+        continuityKey = card.continuityKey
+        duetTurn = card.duetTurn
         self.answeredAt = answeredAt
         self.isCertain = isCertain
     }
@@ -177,8 +181,10 @@ public struct AgentArchive: Codable, Hashable, Sendable {
         vendorUnread: VendorUnread = .unknown, delivery: VendorDelivery = .unknown
     ) -> [ConversationItem] {
         let messages = window.messages.filter { !Self.normalized($0.text).isEmpty }
-        // An empty first read can be the vendor's loading state. The first real transcript counts as the first look.
+        // An empty first read can be the vendor's loading state. Import history on the first
+        // real transcript, or use the local send journal if the user has already sent a message.
         guard !messages.isEmpty else { return [] }
+        let initialHistory = window.importsHistory && !hasBaseline && trail.isEmpty && pending.isEmpty
         awaited.removeAll { now.timeIntervalSince($0.since) > Self.placeOpenFor }
         if !isTimeKnown { adoptNewWording(messages) }
         let digests = messages.map { knownDigest(of: $0) }
@@ -186,6 +192,11 @@ public struct AgentArchive: Codable, Hashable, Sendable {
             forgetOldOwn()
             // While the vendor itself still says "not confirmed", no message below it proves the opposite.
             if delivery != .notConfirmed { takeReplyAsDelivery(messages) }
+        }
+        if window.reconcilesLatestOrder {
+            return reconcileLatest(
+                messages, digests, now: now, isTimeKnown: isTimeKnown,
+                initialHistory: initialHistory, vendorUnread: vendorUnread)
         }
         if !hasBaseline {
             hasBaseline = true
@@ -217,6 +228,7 @@ public struct AgentArchive: Codable, Hashable, Sendable {
             for (visible, id) in knownPlaces {
                 let message = messages[visible]
                 guard let stored = items.firstIndex(where: { $0.id == id && $0.author == message.author }) else { continue }
+                if !message.isPlain, message.retainsLayoutWhenMissing, message.layout == nil { continue }
                 items[stored].layout = message.isPlain ? nil : .latest(message.layout, after: items[stored].layout)
             }
         }
@@ -235,10 +247,17 @@ public struct AgentArchive: Codable, Hashable, Sendable {
             }
             // The vendor gives no count, so its mark stands for the newest one only.
             let isMarked = vendorUnread == .some && index == messages.count - 1
-            let old = isFirstRead && !isLatestArrival && !isMarked
+            let old = (initialHistory || isFirstRead && !window.importsHistory) && !isLatestArrival && !isMarked
             var item = ConversationItem(
                 author: message.author, text: message.text, seenAt: now,
                 isRead: message.author == .user || old, layout: message.layout)
+            if initialHistory && old && message.author != .user {
+                if index == messages.count - 1 && item.looksLikeQuestion {
+                    item.isRead = false
+                } else {
+                    item.isSettled = true
+                }
+            }
             // Below a message that we have just sent it cannot be old.
             if !ours.isEmpty { item.isTimeKnown = true } else { item.isTimeKnown = isTimeKnown && !isFirstRead }
             added.append((index, item))
@@ -248,6 +267,85 @@ public struct AgentArchive: Codable, Hashable, Sendable {
         putBack(guesses, before: firstNew)
         trail = Array(trail.suffix(Retention.trailLength))
         return added.map(\.item)
+    }
+
+    /// Repair the cached suffix using a native viewport whose order and end are verified.
+    /// Consume occurrences individually, including repeated words and a local send waiting to be seen.
+    private mutating func reconcileLatest(
+        _ messages: [ObservedMessage], _ digests: [String], now: Date,
+        isTimeKnown: Bool, initialHistory: Bool, vendorUnread: VendorUnread
+    ) -> [ConversationItem] {
+        let previouslyRead = hasBaseline
+        hasBaseline = true
+        var storedByDigest = Dictionary(grouping: items.indices, by: { Self.digest(items[$0].text) })
+        var trailByDigest = Dictionary(grouping: trail.indices, by: { trail[$0] })
+        var usedTrail = Set<Int>()
+        var matches: [Int: Int] = [:]
+        var alreadySeen = Set<Int>()
+        for index in messages.indices.reversed() {
+            let digest = digests[index]
+            if let old = trailByDigest[digest]?.popLast() {
+                usedTrail.insert(old)
+                alreadySeen.insert(index)
+            }
+            if let position = storedByDigest[digest]?.lastIndex(where: { items[$0].author == messages[index].author }),
+                let old = storedByDigest[digest]?.remove(at: position)
+            {
+                matches[index] = old
+            }
+        }
+        // A gap above an observed old message is history filling in, including after a short capture.
+        let lastKnown = alreadySeen.union(matches.keys).max() ?? -1
+        let laterHistory = !previouslyRead && !initialHistory && lastKnown >= 0
+        var visible: [ConversationItem] = []
+        var fresh: [ConversationItem] = []
+        for index in messages.indices {
+            let message = messages[index]
+            if let old = matches[index] {
+                let id = items[old].id
+                if message.author == .user { settle(digests[index], id) }
+                var item = items[old]
+                item.layout = message.isPlain ? nil : message.layout
+                visible.append(item)
+            } else if message.author == .user,
+                claim(
+                    digests[index], at: index, [:], author: .user,
+                    isKnown: alreadySeen.contains(index), isArrival: false) != nil
+            {
+                continue
+            } else if !alreadySeen.contains(index) {
+                let latest = index == messages.count - 1
+                let marked = latest && vendorUnread == .some
+                let old = (initialHistory || (laterHistory || previouslyRead) && index < lastKnown) && !marked
+                var item = ConversationItem(
+                    author: message.author, text: message.text, seenAt: now,
+                    isRead: message.author == .user || old, layout: message.layout)
+                item.isTimeKnown = isTimeKnown && !old
+                if old && message.author != .user {
+                    item.isSettled = !(initialHistory && latest && item.looksLikeQuestion)
+                    if !item.isSettled { item.isRead = false }
+                }
+                visible.append(item)
+                if !old || !item.isSettled && !item.isRead { fresh.append(item) }
+            }
+        }
+        let used = Set(matches.values)
+        let scope = used.min() ?? items.endIndex
+        let matchedTexts = Dictionary(grouping: matches.keys, by: { messages[$0].author })
+            .mapValues { Set($0.map { digests[$0] }) }
+        // Prior versions could store the same viewport in two enumeration orders. Only remove
+        // excess copies of rows confirmed in the overlap, never an unmatched local send.
+        let retained = items.enumerated().filter { index, item in
+            !used.contains(index)
+                && (matches.count < 2 || index < scope || item.delivery != nil
+                    || matchedTexts[item.author]?.contains(Self.digest(item.text)) != true)
+        }.map(\.element)
+        let openIDs = Set(pending.keys).union(awaited.map(\.id))
+        items = retained.filter { !openIDs.contains($0.id) } + visible + retained.filter { openIDs.contains($0.id) }
+        trail = Array(
+            (trail.enumerated().filter { !usedTrail.contains($0.offset) }.map(\.element) + digests)
+                .suffix(Retention.trailLength))
+        return fresh
     }
 
     /// The first look at a conversation in which we have already sent something. The old part is not news.

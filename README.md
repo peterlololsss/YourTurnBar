@@ -6,8 +6,8 @@
 
 **See which AI agent needs you, and answer it.**
 
-Read and reply to ChatGPT Dot, Meta Muse and Google Gemini from one menu bar panel.<br>
-Approve requests. Keep an eye on Claude Duet's menu.
+Read and reply to ChatGPT Dot, Meta Muse, Google Gemini and Claude Duet from one menu bar panel.<br>
+Review requests and see which agent is waiting.
 
 [Why](#why) · [What works](#what-works) · [Try the demo](#try-the-demo) · [Install](#install) · [Privacy](#privacy-and-permissions) · [Limits](#known-limits)
 
@@ -47,8 +47,8 @@ YourTurnBar puts that in one list.
 | | ChatGPT Dot | Meta Muse | Google Gemini | Claude Duet |
 |---|:-:|:-:|:-:|:-:|
 | See that it is waiting | ✓ | ✓ | ✓ | ✓ from its menu |
-| Read and reply | ✓ | ✓ | ✓ | – |
-| Pick an option | ✓ | untested | ✓ | – |
+| Read and reply | ✓ | ✓ | ✓ | ✓ selected channel |
+| Pick an option | ✓ | untested | ✓ | untested, suggested replies |
 | Allow or deny a request | ✓ | partly, files | untested | – |
 | Functions of its menu bar item | ✓ | ✓ most | ✓ | ✓ mirrored |
 | You can hide its own icon | ✓ | ✓ | ✓ | no |
@@ -108,7 +108,7 @@ macOS describes this permission as full control of your Mac, and that is what it
 - **Approvals always need you**: a click, or Space on the button you selected. Return never approves. The request is read again right before it is pressed. If it changed, nothing is pressed.
 - It makes no network requests of its own. There is no server, account, analytics or update check.
 - Messages are kept in a folder that only your user can open, as plain files, for 30 days by default.
-- Some steps run without a new click. It sends messages that you queued, it can turn a hidden Gemini window back to the Agent page, and after about 20 idle seconds it can briefly open an agent's window to reach it. Each agent's automatic opening has its own switch in Settings.
+- Some steps run without a new click. It sends messages that you queued for Dot, Muse or Gemini, it can turn a hidden Gemini window back to the Agent page, and after about 20 idle seconds it can briefly open an agent's window to reach it. Each agent's automatic opening has its own switch in Settings.
 
 The full list, including what is stored and how to remove it: [docs/PRIVACY.md](docs/PRIVACY.md).
 
@@ -120,7 +120,7 @@ The full list, including what is stored and how to remove it: [docs/PRIVACY.md](
 ## Known limits
 
 - **It depends on the agents' apps.** YourTurnBar reads what they show, so an update can break an agent until YourTurnBar is updated. It then says "Unsupported version".
-- **Duet is menu only.** Conversations and tool approvals stay in Duet, and Duet's icon has to stay in the menu bar.
+- **Duet follows one channel at a time.** The channel needs its own Duet window, which can stay in the background. Selecting a channel or clicking Reconnect can open a new window. Duet's tool approvals stay in Duet, and its menu needs its own menu bar icon.
 - **The macOS 27.3 indicator stays.** The pill with a number counts every app that controls another app, and YourTurnBar is one of them.
 - **The vendors' terms** may limit automated use of their apps. Read them and decide for yourself.
 

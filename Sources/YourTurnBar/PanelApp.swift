@@ -1,6 +1,7 @@
 import AgentCore
 import AgentUI
 import AppKit
+import DuetAgent
 import Observation
 import ServiceManagement
 
@@ -10,6 +11,9 @@ final class PanelApp: NSObject, NSApplicationDelegate {
     private let options: LaunchOptions
     private let scenarios: [AgentID: FakeScenario]?
     private var isDemo: Bool { scenarios != nil }
+    private static let lastDuetChannel = "lastDuetChannel"
+    private var duetChannel: DuetChannel
+    private let duetDirectory = DuetChannelDirectory()
     private let settings: ShellSettings
     private let store: LocalStore
     private let demoFolder = DemoFolder.make()
@@ -45,6 +49,8 @@ final class PanelApp: NSObject, NSApplicationDelegate {
     init(_ options: LaunchOptions) {
         self.options = options
         if case .demo(let scenarios) = options.mode { self.scenarios = scenarios } else { scenarios = nil }
+        let remembered = scenarios == nil ? UserDefaults.standard.string(forKey: Self.lastDuetChannel) : nil
+        duetChannel = remembered.flatMap(DuetChannel.init) ?? DuetChannel("Everything")!
         let saved = scenarios == nil ? AppSettings.load() : AppSettings()
         settings = ShellSettings(saved)
         dotOpener = DotOpener(isOn: saved.warmsUpAutomatically)
@@ -261,19 +267,51 @@ final class PanelApp: NSObject, NSApplicationDelegate {
         let allowed = options.visibleAgents(hidden: [])
         for agent in allowed {
             guard let identity = AgentIdentity.all.first(where: { $0.id == agent }) else { continue }
-            let scenarios = scenarios, dotOpener = dotOpener
+            let scenarios = scenarios, dotOpener = dotOpener, duetSlug = duetChannel.slug
             let backend = SwitchableBackend(identity, isShown: !hiddenAgents.contains(agent)) {
                 scenarios.map { FakeAgent(identity, scenario: $0[agent] ?? .quiet) }
-                    ?? Backends.make(agent, dot: dotOpener)
+                    ?? Backends.make(agent, dot: dotOpener, duetChannel: duetSlug)
             }
             backends[agent] = backend
             sessions[agent] = AgentSession(
-                backend: backend, store: store, warmsUpAutomatically: settings.value.preparesAutomatically(agent))
+                backend: backend, store: store,
+                archiveID: agent == .duet && !isDemo ? duetChannel.archiveID : nil,
+                conversationName: agent == .duet && !isDemo ? duetChannel.name : nil,
+                warmsUpAutomatically: settings.value.preparesAutomatically(agent))
         }
-        model = PanelModel(sessions: allowed.compactMap { sessions[$0] }, host: host())
+        model = PanelModel(
+            sessions: allowed.compactMap { sessions[$0] }, host: host(),
+            duetChannel: !isDemo && allowed.contains(.duet) ? duetChannel : nil)
         model.dictationLocale = settings.value.dictationLocale
         model.hiddenAgents = hiddenAgents
         model.agentOrder = settings.value.agentOrder.map(AgentID.init(rawValue:))
+    }
+
+    private func selectDuetChannel(_ channel: DuetChannel) async -> AgentFailure? {
+        guard !isStopping, !hiddenAgents.contains(.duet), let old = sessions[.duet] else { return AgentFailure(.notSupported) }
+        guard !(await old.isActing) else { return AgentFailure(.busy) }
+        if channel.slug != duetChannel.slug, case .uncertain = old.current.send { return AgentFailure(.busy) }
+        if case .failure(let problem) = await duetDirectory.connect(channel) { return problem }
+        guard !isStopping, !hiddenAgents.contains(.duet), sessions[.duet] === old,
+            !(await old.isActing)
+        else { return AgentFailure(.busy) }
+        if channel.slug == duetChannel.slug {
+            await old.refresh()
+            return nil
+        }
+        let dotOpener = dotOpener
+        let backend = SwitchableBackend(.duet, isShown: !hiddenAgents.contains(.duet)) {
+            Backends.make(.duet, dot: dotOpener, duetChannel: channel.slug)
+        }
+        let next = AgentSession(backend: backend, store: store, archiveID: channel.archiveID, conversationName: channel.name)
+        backends[.duet] = backend
+        sessions[.duet] = next
+        await model.replaceDuetSession(with: next, channel: channel)
+        duetChannel = channel
+        UserDefaults.standard.set(channel.name, forKey: Self.lastDuetChannel)
+        applyPace()
+        noteUnsentText()
+        return nil
     }
 
     /// Switched off by the user, or without an app on this Mac. The two are kept apart: an agent comes
@@ -370,7 +408,9 @@ final class PanelApp: NSObject, NSApplicationDelegate {
             },
             answerNotificationOffer: { [weak self] in self?.answerNotificationOffer($0) },
             dismissIconNotice: { [weak self] in self?.dismissIconNotice() },
-            dictation: settings.value.usesOwnDictation && !isDemo ? dictation : nil)
+            dictation: settings.value.usesOwnDictation && !isDemo ? dictation : nil,
+            loadDuetChannels: { [weak self] in await self?.duetDirectory.channels() ?? [] },
+            selectDuetChannel: { [weak self] channel in await self?.selectDuetChannel(channel) })
     }
 
     private func toggle() { PanelSight(panel) == .here ? close() : open() }

@@ -26,6 +26,8 @@ public enum CapabilityLimit: String, Hashable, Sendable {
     case noExplicitWaitingSignal
     /// Text is readable only for a while after it arrived.
     case shortLivedText
+    /// The backend follows one conversation and cannot see the others.
+    case singleConversation
 }
 
 public enum CapabilityGap: String, Hashable, Sendable {

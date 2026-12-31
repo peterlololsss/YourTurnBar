@@ -4,6 +4,7 @@ public struct AgentFailure: Error, Hashable, Sendable {
     public enum Code: String, Hashable, Sendable {
         case notRunning, noPermission, cannotRead, notSupported, userMustFinish
         case needsWarmUp, vendorWindowOnScreen, dialogOpen, foreignDraft, audioInUse
+        case stagedDraftUnverified
         case controlNotFound, controlDisabled, ambiguousControl, textRejected
         case cardGone, cardChanged, cardAnswered, detailsHidden, needsSecondClick, gestureExpired
         /// The app in front cannot be brought back afterwards, so nothing was shown. Or it was tried, and the
@@ -25,6 +26,8 @@ public struct AgentFailure: Error, Hashable, Sendable {
 public struct OutgoingMessage: Hashable, Sendable, Identifiable {
     public var id: UUID
     public var text: String
+    /// Binds an explicit queued Duet send to the reply the user reviewed.
+    public var queuedSendToken: UUID?
     public init(id: UUID = UUID(), text: String) {
         self.id = id
         self.text = text

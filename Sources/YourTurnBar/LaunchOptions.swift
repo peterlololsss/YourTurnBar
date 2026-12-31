@@ -25,10 +25,10 @@ struct LaunchOptions: Equatable {
           --demo dot=choiceCard,muse=inCall,duet=menuNeedsYou
 
         Scenarios: \(FakeScenario.allCases.map(\.rawValue).joined(separator: ", "))
-        Duet has a menu only: \(duetScenarios.map(\.rawValue).joined(separator: ", "))
+        Duet demo scenarios: \(duetScenarios.map(\.rawValue).joined(separator: ", "))
         """
 
-    /// What can happen with Duet, of which YourTurnBar supports the menu and no conversation.
+    /// Keep the demo on scripted states that do not imply support for tool approval in Duet.
     private static let duetScenarios: [FakeScenario] = [.menuOnly, .menuNeedsYou, .notRunning, .noPermission, .timedOut, .silent]
 
     init(_ arguments: [String]) throws {

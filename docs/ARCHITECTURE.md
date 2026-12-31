@@ -14,7 +14,7 @@ YourTurnBar is a Swift package without dependencies: AppKit for the menu bar ite
 | `AgentCore` | The backend contract, session rules, ordering, storage, the scripted `FakeAgent` | AppKit, any vendor module. It knows the agents' names and ids. |
 | `AXKit` | Accessibility elements, windows, keys, idle time | Any agent |
 | `DotAgent`, `MuseAgent`, `GeminiAgent` | One vendor each: find the page, recognize what is on it, press | Each other, the panel |
-| `AgentMenus`, `DuetAgent` | Mirror of Claude Duet's menu | Each other's vendors, the panel |
+| `AgentMenus`, `DuetAgent` | Claude Duet's menu and the selected conversation window | Other vendors, the panel |
 | `AgentUI` | Panel, settings and every word the user reads | Any vendor module |
 | `YourTurnBar` | Icon, window, shortcut, notifications, launch options | – |
 

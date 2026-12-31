@@ -20,6 +20,7 @@ public actor AgentSession {
     private nonisolated let hub: Broadcast<AgentState>
     private let backend: any AgentBackend
     private let store: any AgentStore
+    private let archiveID: AgentID
     private let now: @Sendable () -> Date
 
     private var state: AgentState
@@ -57,6 +58,7 @@ public actor AgentSession {
     private static let queueRetries = 3
     /// The time of the reading that `gate` is from.
     private var gateReadAt = Date.distantPast
+    private var queuedReplyToken: UUID?
     /// The last message was seen in the vendor's page while it was being sent, whatever the backend says.
     private var wasSeenWhileSending = false
     private var uncertain: OutgoingMessage?
@@ -87,8 +89,9 @@ public actor AgentSession {
     private var quiescing: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     public init(
-        backend: any AgentBackend, store: any AgentStore, warmsUpAutomatically: Bool = true,
-        wakePauses: [TimeInterval] = [60, 300], now: @escaping @Sendable () -> Date = { Date() }
+        backend: any AgentBackend, store: any AgentStore, archiveID: AgentID? = nil,
+        conversationName: String? = nil, warmsUpAutomatically: Bool = true, wakePauses: [TimeInterval] = [60, 300],
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.backend = backend
         self.store = store
@@ -96,7 +99,9 @@ public actor AgentSession {
         self.wakePauses = wakePauses
         self.warmsUpAutomatically = warmsUpAutomatically
         identity = backend.identity
-        let initial = AgentState(identity: backend.identity)
+        self.archiveID = archiveID ?? backend.identity.id
+        var initial = AgentState(identity: backend.identity)
+        initial.conversationName = conversationName
         state = initial
         hub = Broadcast(initial, keepAll: false)
     }
@@ -112,7 +117,7 @@ public actor AgentSession {
         run += 1
         let mine = run
         lookCountsUntil = nil
-        let stored = await store.archive(of: identity.id)
+        let stored = await store.archive(of: archiveID)
         // A send may have ended while we waited. Then ours is newer.
         if stored.revision >= archive.revision { archive = stored }
         // A date that went through the file is off by a rounding error.
@@ -203,6 +208,7 @@ public actor AgentSession {
         state.functions = reading.functions
         gate = reading.sendGate
         gateReadAt = reading.capturedAt
+        queuedReplyToken = reading.queuedSendToken
         switch reading.link {
         case .readable: state.lastReadAt = reading.capturedAt
         case .partial where reading.messages != nil || reading.cards != nil: state.lastReadAt = reading.capturedAt
@@ -312,9 +318,11 @@ public actor AgentSession {
                 return CardState(card: card, firstSeenAt: known.firstSeenAt, notSeenAt: known.notSeenAt)
             }
             // The vendor redrew the same card under a new id.
-            if let moved = previous.first(where: { old in
-                isSame(old) && old.card.baseFingerprint == card.baseFingerprint && !read.contains { $0.id == old.id }
-            }) {
+            if !card.hasStableIdentity,
+                let moved = previous.first(where: { old in
+                    isSame(old) && old.card.baseFingerprint == card.baseFingerprint && !read.contains { $0.id == old.id }
+                })
+            {
                 return CardState(card: card, firstSeenAt: moved.firstSeenAt, notSeenAt: moved.notSeenAt)
             }
             return CardState(card: card, firstSeenAt: time, notSeenAt: notSeenAt)
@@ -329,7 +337,18 @@ public actor AgentSession {
             if record.showsOtherDetails(card) || isAskedAgain(card, record) { return .open }
             return record.isCertain ? .answered(record) : .uncertain(record)
         }
-        if let record = archive.answered.last(where: { $0.describes(card) }) {
+        if let key = card.continuityKey,
+            let record = archive.answered.last(where: {
+                $0.describes(card) && ($0.continuityKey == key || $0.continuityKey == nil && $0.cardID.hasPrefix("duet-question."))
+            })
+        {
+            if let turn = card.duetTurn, let previous = record.duetTurn {
+                if turn.follows(previous) { return .open }
+                if turn.matches(previous) { return record.isCertain ? .answered(record) : .uncertain(record) }
+            }
+            return .looksAnswered(record)
+        }
+        if !card.hasStableIdentity, let record = archive.answered.last(where: { $0.describes(card) }) {
             // The answered one is gone, so this is the next request.
             if !record.staysAfterAnswer, record.isPressed { return .open }
             return .looksAnswered(record)
@@ -410,7 +429,7 @@ public actor AgentSession {
     }
 
     private func change(_ body: @escaping @Sendable (inout AgentArchive) -> Void) async {
-        let changed = await store.update(identity.id) { archive -> AgentArchive in
+        let changed = await store.update(archiveID) { archive -> AgentArchive in
             let before = archive
             body(&archive)
             if archive != before { archive.revision += 1 }
@@ -421,13 +440,13 @@ public actor AgentSession {
     }
 
     private func readStoreProblems() async {
-        state.saveProblem = await store.saveProblem(of: identity.id)
-        state.loadProblem = await store.loadProblem(of: identity.id)
+        state.saveProblem = await store.saveProblem(of: archiveID)
+        state.loadProblem = await store.loadProblem(of: archiveID)
     }
 
     /// The user has seen that the stored history was damaged.
     public func acknowledgeLoadProblem() async {
-        await store.acknowledgeLoadProblem(of: identity.id)
+        await store.acknowledgeLoadProblem(of: archiveID)
         await readStoreProblems()
         publish()
     }
@@ -475,7 +494,11 @@ public actor AgentSession {
     private var phase: SendPhase {
         if let inFlight { return .sending(inFlight) }
         if let uncertain { return .uncertain(uncertain) }
-        if let queued { return .queued(queued.message, queued.hold) }
+        if let queued {
+            var shown = queued.message
+            if identity.id == .duet { shown.queuedSendToken = queuedReplyToken }
+            return .queued(shown, queued.hold)
+        }
         switch gate {
         case .open: return .ready
         case .locked(let lock): return .locked(lock)
@@ -533,16 +556,38 @@ public actor AgentSession {
     }
 
     /// The user wants the queued message out now, knowing about the flash or the question that came in between.
-    public func sendQueuedNow(permission: SideEffectPermission) async -> SendResult {
+    public func sendQueuedNow(permission: SideEffectPermission, expecting shown: OutgoingMessage? = nil) async -> SendResult {
         guard inFlight == nil, uncertain == nil, let waiting = queued else { return .returned(AgentFailure(.busy)) }
-        let message = waiting.message
+        var message = waiting.message
+        if identity.id == .duet, waiting.hold == .agentAskedMeanwhile || hasNewQuestion(since: waiting) {
+            hold(.agentAskedMeanwhile)
+            return .queued
+        }
+        if identity.id == .duet, gate != .open {
+            if case .locked(.blocked(let blocker)) = gate { return .returned(AgentFailure(Self.code(for: blocker))) }
+            return .returned(AgentFailure(gate == .unavailable ? .cannotRead : .busy))
+        }
+        if identity.id == .duet {
+            guard let token = queuedReplyToken, waiting.hold != .replyNotReadable else {
+                hold(.replyNotReadable)
+                return .queued
+            }
+            if let shown, shown.id != message.id || shown.queuedSendToken != token { return .queued }
+            message.queuedSendToken = token
+        }
         queued = nil
         let result = await transmit(message, permission)
         if case .returned(let failure) = result {
             // Nothing visible was allowed, and the vendor has to be prepared first: that comes next.
             let waits =
                 failure.code == .needsWarmUp && (permission == .invisibleOnly || permission == .evenIfAsleep) && !wasSeenWhileSending
-            enqueue(message, waits ? .waitingForWarmUp : .failed(failure))
+            if identity.id == .duet {
+                queued = waiting
+                queued?.message = message
+                queued?.hold = hasNewQuestion(since: waiting) ? .agentAskedMeanwhile : .failed(failure)
+            } else {
+                enqueue(message, waits ? .waitingForWarmUp : .failed(failure))
+            }
             if waits {
                 queued?.failure = failure
                 queued?.notBefore = lastSendEnded
@@ -600,23 +645,40 @@ public actor AgentSession {
 
     private func flushQueue() async {
         guard isStarted, let waiting = queued, inFlight == nil, uncertain == nil else { return }
+        if identity.id == .duet, hasNewQuestion(since: waiting) {
+            return hold(.agentAskedMeanwhile)
+        }
+        if identity.id == .duet, gate != .open, waiting.hold == .awaitingConfirmation {
+            return hold(.waitingForReply)
+        }
         guard gate == .open,
             // The message before is still on its way. This one must not overtake it.
             undelivered == nil, gateReadAt > waiting.notBefore
         else { return }
         switch waiting.hold {
-        case .waitingForReply, .waitingForWarmUp, .replyNotReadable: break
+        case .waitingForReply, .waitingForWarmUp, .replyNotReadable, .awaitingConfirmation: break
+        case .failed where identity.id == .duet:
+            if let token = queuedReplyToken, token != waiting.message.queuedSendToken { return hold(.awaitingConfirmation) }
+            return
         case .agentAskedMeanwhile, .failed: return
         }
         // The backend was sure that it did not go out, but by now the page has these words. The user decides.
         if let failure = waiting.failure, isShown(waiting) { return hold(.failed(failure)) }
         let news = archive.items.filter { !waiting.knownItems.contains($0.id) && $0.author != .user }
-        if news.contains(where: \.looksLikeQuestion)
-            || cards.contains(where: {
-                $0.card.kind != .retry && $0.card.kind != .reference && isNew($0.card, comparedTo: waiting.knownCards[$0.id])
-            })
+        if identity.id != .duet,
+            news.contains(where: \.looksLikeQuestion)
+                || cards.contains(where: {
+                    $0.card.kind != .retry && $0.card.kind != .reference && isNew($0.card, comparedTo: waiting.knownCards[$0.id])
+                })
         {
             return hold(.agentAskedMeanwhile)
+        }
+        if identity.id == .duet {
+            // Duet exposes no signal that rules out a follow-up question. A settled reply only
+            // enables review. The user must choose Send after seeing what arrived.
+            if queuedReplyToken != nil { return hold(.awaitingConfirmation) }
+            if state.link.problem == .interfaceChanged(code: "duet-message-rows") { return hold(.replyNotReadable) }
+            return hold(.waitingForReply)
         }
         var hasReply = !news.isEmpty
         switch waiting.hold {
@@ -654,6 +716,14 @@ public actor AgentSession {
         case .vendorWindowOnScreen, .needsWarmUp, .controlDisabled, .cannotRead, .busy: return true
         default: return false
         }
+    }
+
+    private func hasNewQuestion(since waiting: Queued) -> Bool {
+        archive.items.contains { !waiting.knownItems.contains($0.id) && $0.looksLikeQuestion }
+            || cards.contains { shown in
+                shown.card.kind != .retry && shown.card.kind != .reference && !Self.isAnswered(progress(of: shown.card))
+                    && isNew(shown.card, comparedTo: waiting.knownCards[shown.id])
+            }
     }
 
     private func isShown(_ waiting: Queued) -> Bool {
@@ -698,7 +768,7 @@ public actor AgentSession {
         }
         switch progress(of: card) {
         case .open: break
-        case .looksAnswered where answer.treatAsNew: break
+        case .looksAnswered where identity.id != .duet && answer.treatAsNew: break
         case .looksAnswered, .answered, .uncertain, .submitting: return .notDone(AgentFailure(.cardAnswered))
         }
         submitting[card.id] = option.id
@@ -766,7 +836,7 @@ public actor AgentSession {
             switch queued?.hold {
             case .waitingForReply, .waitingForWarmUp, .replyNotReadable: return true
             // Waking would not send it. The user decides first.
-            case .agentAskedMeanwhile, .failed: return false
+            case .awaitingConfirmation, .agentAskedMeanwhile, .failed: return false
             case nil: return undelivered != nil
             }
         default: return false
@@ -902,7 +972,7 @@ public actor AgentSession {
         publish()
     }
 
-    /// "Dismiss" on a question of the agent: the question needs no answer.
+    /// "Dismiss": the question needs no answer.
     public func settle(_ item: UUID) async {
         await change { $0.settle(item) }
         publish()
@@ -923,8 +993,8 @@ public actor AgentSession {
     }
 
     public func clearHistory() async {
-        await store.clearHistory(identity.id)
-        archive = await store.archive(of: identity.id)
+        await store.clearHistory(archiveID)
+        archive = await store.archive(of: archiveID)
         uncertain = nil
         await readStoreProblems()
         publish()

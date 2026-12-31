@@ -17,13 +17,17 @@ public struct PanelHost {
     public var dismissIconNotice: () -> Void
     /// nil while our own speech-to-text is switched off. Then there is no microphone button.
     public var dictation: (any DictationSource)?
+    public var loadDuetChannels: (() async -> [DuetChannel])?
+    public var selectDuetChannel: ((DuetChannel) async -> AgentFailure?)?
 
     public init(
         closePanel: @escaping () -> Void = {}, openSettings: @escaping () -> Void = {},
         requestAccessibility: @escaping () -> Void = {}, openVendorApp: @escaping (AgentID) -> Void = { _ in },
         quit: @escaping () -> Void = {}, answerNotificationOffer: @escaping (Bool) -> Void = { _ in },
         dismissIconNotice: @escaping () -> Void = {},
-        dictation: (any DictationSource)? = nil
+        dictation: (any DictationSource)? = nil,
+        loadDuetChannels: (() async -> [DuetChannel])? = nil,
+        selectDuetChannel: ((DuetChannel) async -> AgentFailure?)? = nil
     ) {
         self.closePanel = closePanel
         self.openSettings = openSettings
@@ -33,6 +37,8 @@ public struct PanelHost {
         self.answerNotificationOffer = answerNotificationOffer
         self.dismissIconNotice = dismissIconNotice
         self.dictation = dictation
+        self.loadDuetChannels = loadDuetChannels
+        self.selectDuetChannel = selectDuetChannel
     }
 }
 
@@ -73,6 +79,14 @@ public final class PanelModel {
     }
     /// Unsent text per agent. Kept in memory only.
     public var drafts: [AgentID: String] = [:]
+    public private(set) var duetChannel: DuetChannel?
+    private(set) var duetChannelVisit = UUID()
+    private(set) var showsDuetChannels = false
+    private(set) var loadingDuetChannels = false
+    private(set) var switchingDuetChannel = false
+    private(set) var duetChannels: [DuetChannel] = []
+    private(set) var duetChannelProblem: String?
+    private var duetDrafts: [String: String] = [:]
     public var host: PanelHost
     /// Agents that are not named here come after the others.
     public var agentOrder: [AgentID] = [] {
@@ -117,6 +131,7 @@ public final class PanelModel {
         states.filter {
             if case .queued = $0.send { return true }
             return !Self.isBlank(drafts[$0.id] ?? "")
+                || $0.id == .duet && duetDrafts.values.contains { !Self.isBlank($0) }
         }.map(\.identity)
     }
 
@@ -156,9 +171,10 @@ public final class PanelModel {
         didSet { if !pointerInside { updateOrder() } }
     }
 
-    private let sessions: [AgentSession]
-    @ObservationIgnored private var watchers: [Task<Void, Never>] = []
+    @ObservationIgnored private var sessions: [AgentSession]
+    @ObservationIgnored private var watchers: [AgentID: Task<Void, Never>] = [:]
     @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var channelWork: Task<Void, Never>?
     /// Running work that holds text of the user, or may give some back.
     @ObservationIgnored private var textWork: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -177,9 +193,10 @@ public final class PanelModel {
     static let clickDelay: TimeInterval = 0.6
     private var quitQuestion: String?
 
-    public init(sessions: [AgentSession], host: PanelHost? = nil) {
+    public init(sessions: [AgentSession], host: PanelHost? = nil, duetChannel: DuetChannel? = nil) {
         self.sessions = sessions
         self.host = host ?? PanelHost()
+        self.duetChannel = duetChannel
         states = sessions.map(\.current)
         clock = Date()
     }
@@ -188,23 +205,115 @@ public final class PanelModel {
         guard !isStarted else { return }
         isStarted = true
         for (index, session) in sessions.enumerated() {
-            watchers.append(
-                Task { [weak self] in
-                    for await state in session.states() {
-                        guard let self, !Task.isCancelled else { return }
-                        self.take(state, at: index)
-                    }
-                })
+            watch(session, at: index)
             Task { await session.start() }
         }
     }
 
+    private func watch(_ session: AgentSession, at index: Int) {
+        watchers[session.identity.id]?.cancel()
+        watchers[session.identity.id] = Task { [weak self] in
+            for await state in session.states() {
+                guard let self, !Task.isCancelled, self.sessions[index] === session else { return }
+                self.take(state, at: index)
+            }
+        }
+    }
+
+    func toggleDuetChannelPicker() {
+        guard !switchingDuetChannel else { return }
+        showsDuetChannels.toggle()
+        if showsDuetChannels { reloadDuetChannels() }
+    }
+
+    func reloadDuetChannels() {
+        guard !loadingDuetChannels, !switchingDuetChannel, let load = host.loadDuetChannels else { return }
+        loadingDuetChannels = true
+        duetChannelProblem = nil
+        Task {
+            self.duetChannels = await load()
+            self.loadingDuetChannels = false
+            self.noteLayout()
+        }
+    }
+
+    func chooseDuetChannel(_ target: DuetChannel) {
+        guard !switchingDuetChannel, !loadingDuetChannels, duetChannels.contains(target),
+            let choose = host.selectDuetChannel, let state = state(.duet)
+        else { return }
+        if target.slug == duetChannel?.slug, state.capabilities.has(.readMessages), state.link.problem == nil {
+            showsDuetChannels = false
+            return
+        }
+        if case .uncertain = state.send {
+            duetChannelProblem = "Resolve the previous send before switching channels."
+            return
+        }
+        guard !memory.isBusy(.duet) else { return sayStillBusy() }
+        endDictation()
+        clearFocus()
+        switchingDuetChannel = true
+        duetChannelProblem = nil
+        channelWork = Task {
+            let failure = await choose(target)
+            self.switchingDuetChannel = false
+            if let failure {
+                self.duetChannelProblem =
+                    failure.code == .cannotRead || failure.code == .controlNotFound
+                    ? "Open the channel in Claude Duet, then refresh the channel list."
+                    : Wording.failure(failure, state.identity)
+            } else {
+                self.showsDuetChannels = false
+            }
+            self.channelWork = nil
+            self.noteLayout()
+        }
+    }
+
+    /// The shell has verified the new channel and stopped ordinary UI actions on the old session.
+    public func replaceDuetSession(with next: AgentSession, channel: DuetChannel) async {
+        guard let index = sessions.firstIndex(where: { $0.identity.id == .duet }), let previous = duetChannel else { return }
+        let old = sessions[index]
+        let queued = await old.cancelQueued()
+        duetDrafts[previous.slug] = [queued, drafts[.duet]].compactMap { $0 }.filter { !Self.isBlank($0) }.joined(separator: "\n")
+        watchers.removeValue(forKey: .duet)?.cancel()
+        await old.stop()
+        duetChannelVisit = UUID()
+        duetChannel = channel
+        sessions[index] = next
+        states[index] = next.current
+        drafts[.duet] = duetDrafts.removeValue(forKey: channel.slug)
+        marks[.duet] = nil
+        readAt[.duet] = nil
+        memory.missedSince[.duet] = nil
+        showsDuetChannels = false
+        resetTransient()
+        updateOrder()
+        noteLayout()
+        if isStarted {
+            watch(next, at: index)
+            await next.setPace(isOpen ? .watching : .background)
+            await next.start()
+        }
+    }
+
+    func editDuetDraft(_ text: String, visit: UUID) {
+        guard !switchingDuetChannel, visit == duetChannelVisit else { return }
+        drafts[.duet] = text
+    }
+
+    func sendDuet(visit: UUID) {
+        guard !switchingDuetChannel, visit == duetChannelVisit else { return }
+        send(.duet)
+    }
+
     /// Refused text is back in `drafts` when this returns, unless a backend hangs for longer than `limit` seconds.
     public func stop(limit: TimeInterval = 15) async {
+        await channelWork?.value
         await finishTextWork(limit: limit)
         isStarted = false
-        watchers.forEach { $0.cancel() }
-        watchers = []
+        watchers.values.forEach { $0.cancel() }
+        watchers = [:]
         ticker?.cancel()
         ticker = nil
         endDictation()
@@ -302,7 +411,10 @@ public final class PanelModel {
         // An account without the Dot is no fault, as long as there is another agent to look at.
         let hasOthers = agents.contains { $0.link.problem != .helperNotRunning }
         if unreadable.contains(where: {
-            !(hasOthers && $0.link.problem == .helperNotRunning)
+            if hasOthers, $0.link.problem == .helperNotRunning { return false }
+            guard $0.id == .duet, $0.capabilities.has(.vendorFunctions) else { return true }
+            return $0.link != .partial(.duetChannelUnavailable)
+                && $0.link != .partial(.interfaceChanged(code: "duet-message-rows"))
         }) {
             return .cannotRead
         }
@@ -510,6 +622,7 @@ public final class PanelModel {
     // MARK: Moving around
 
     private func routeChanged() {
+        showsDuetChannels = false
         endDictation()
         // The keyboard was in the field of the page before.
         clearFocus()
@@ -518,6 +631,11 @@ public final class PanelModel {
         contentChanged()
         markReadIfVisible()
         setFocus(conversation?.input != nil ? .input : nil)
+    }
+
+    private func shouldReconnectDuet(_ state: AgentState?) -> Bool {
+        guard let state, state.id == .duet else { return false }
+        return state.link.problem == .duetChannelUnavailable || state.link.problem == .notRunning
     }
 
     private func resetTransient() {
@@ -611,6 +729,7 @@ public final class PanelModel {
     }
 
     private func run(_ action: PanelAction, _ gesture: UserGesture) {
+        if switchingDuetChannel, action.agent == .duet { return }
         if case .quit = action {} else { quitArmed = false }
         if case .perform(let id, let function, let value) = action,
             memory.armed == .init(agent: id, function: function, value: value)
@@ -689,9 +808,10 @@ public final class PanelModel {
             perform(id, function, value: nil, gesture)
 
         case .send(let id): send(id)
+        case .sendDuet(let visit): sendDuet(visit: visit)
         case .sendQueued(let id, let message, let flash):
             guard isWaiting(message, id) else { return }
-            sendQueued(id, flash: flash, gesture)
+            sendQueued(id, expecting: message, flash: flash, gesture)
         case .sendQueuedAsleep(let id, let message):
             guard isWaiting(message, id), let session = session(id) else { return }
             keepingText {
@@ -776,15 +896,32 @@ public final class PanelModel {
         guard !memory.isBusy(id) else { return sayStillBusy() }
         memory.begin(id)
         memory.refreshing.insert(id)
-        say("Refreshing…")
+        let channel = id == .duet && shouldReconnectDuet(state(id)) ? duetChannel : nil
+        say(channel == nil ? "Refreshing…" : "Reconnecting…")
         Task {
-            await session.refresh()
+            let failure: AgentFailure?
+            if let channel, let reconnect = self.host.selectDuetChannel {
+                failure = await reconnect(channel)
+            } else {
+                await session.refresh()
+                failure = nil
+            }
             // The session takes the reading over on its own task.
             for _ in 0..<10 where session.current.link.problem != nil { try? await Task.sleep(nanoseconds: 50_000_000) }
             self.memory.end(id)
             self.memory.refreshing.remove(id)
-            self.say(
-                session.current.link.problem == nil ? nil : "Refreshed. \(session.identity.name) still can’t be read.", isWarning: true)
+            if let failure, let channel {
+                self.say("Couldn’t reconnect to \(channel.name). " + Wording.failure(failure, session.identity), isWarning: true)
+            } else {
+                let link = session.current.link
+                let showsPartialDuetBanner =
+                    self.route == .agent(.duet) && id == .duet
+                    && link == .partial(.interfaceChanged(code: "duet-message-rows"))
+                let message =
+                    link.problem != nil && !showsPartialDuetBanner
+                    ? "Refreshed. \(session.identity.name) still can’t be read." : nil
+                self.say(message, isWarning: message != nil)
+            }
         }
     }
 
@@ -862,6 +999,7 @@ public final class PanelModel {
 
     /// Return in the input field and the send button both end here.
     func send(_ id: AgentID) {
+        guard id != .duet || !switchingDuetChannel else { return }
         guard let state = state(id), let session = session(id),
             Presenter(now: clock, memory: presenter.memory).conversation(state, showsFunctions: false).input?.send.isEnabled == true
         else { return }
@@ -882,14 +1020,18 @@ public final class PanelModel {
         if focus == .input || focus == .button("send") { setFocus(.input) }
     }
 
-    private func sendQueued(_ id: AgentID, flash: Bool, _ gesture: UserGesture) {
+    private func sendQueued(_ id: AgentID, expecting message: OutgoingMessage, flash: Bool, _ gesture: UserGesture) {
         guard let session = session(id) else { return }
         keepingText {
             // On failure the session keeps the text in the queue and says why.
+            let result: SendResult
             if flash {
-                _ = await self.flashing(id) { await session.sendQueuedNow(permission: .briefFlash(gesture)) }
+                result = await self.flashing(id) { await session.sendQueuedNow(permission: .briefFlash(gesture)) }
             } else {
-                _ = await session.sendQueuedNow(permission: .invisibleOnly)
+                result = await session.sendQueuedNow(permission: .invisibleOnly, expecting: message)
+            }
+            if id == .duet, case .returned(let failure) = result {
+                self.say("Not sent. \(Wording.failure(failure, session.identity)) The draft is still queued.", isWarning: true)
             }
             self.setFocus(.input)
         }
@@ -1017,8 +1159,7 @@ public final class PanelModel {
         case .pageUp: scrollTranscript(-10)
         case .pageDown: scrollTranscript(10)
         case .enter:
-            // Return opens a page or runs a row of the function list. The buttons of a request are no rows,
-            // so it can never approve anything.
+            // Return opens things. It never presses a button, so it can never approve anything.
             guard !isRepeat, case .item(let id)? = focus, let action = items.first(where: { $0.id == id })?.action else { return true }
             if let button = focusedButton {
                 guard button.action == focusedAction else { return clearFocusAndStop() }

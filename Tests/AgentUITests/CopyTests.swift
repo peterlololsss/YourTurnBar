@@ -7,7 +7,8 @@ import XCTest
 final class CopyTests: XCTestCase {
     private static let codes: [AgentFailure.Code] = [
         .notRunning, .noPermission, .cannotRead, .notSupported, .userMustFinish, .needsWarmUp, .vendorWindowOnScreen, .dialogOpen,
-        .foreignDraft, .audioInUse, .controlNotFound, .controlDisabled, .ambiguousControl, .textRejected, .cardGone, .cardChanged,
+        .foreignDraft, .stagedDraftUnverified, .audioInUse, .controlNotFound, .controlDisabled, .ambiguousControl, .textRejected, .cardGone,
+        .cardChanged,
         .cardAnswered, .detailsHidden, .needsSecondClick, .gestureExpired, .cannotGiveBack, .userIsActive, .timedOut, .vendorError,
         .busy, .storage,
     ]
@@ -16,7 +17,8 @@ final class CopyTests: XCTestCase {
     private static func isListed(_ code: AgentFailure.Code) -> Bool {
         switch code {
         case .notRunning, .noPermission, .cannotRead, .notSupported, .userMustFinish, .needsWarmUp, .vendorWindowOnScreen, .dialogOpen,
-            .foreignDraft, .audioInUse, .controlNotFound, .controlDisabled, .ambiguousControl, .textRejected, .cardGone, .cardChanged,
+            .foreignDraft, .stagedDraftUnverified, .audioInUse, .controlNotFound, .controlDisabled, .ambiguousControl, .textRejected,
+            .cardGone, .cardChanged,
             .cardAnswered, .detailsHidden, .needsSecondClick, .gestureExpired, .cannotGiveBack, .userIsActive, .timedOut, .vendorError,
             .busy, .storage:
             return codes.contains(code)

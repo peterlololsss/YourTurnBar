@@ -20,7 +20,7 @@ macOS 27.3 shows a pill with a number in the menu bar while any app controls ano
 
 ## What YourTurnBar reads
 
-- The window or panel of ChatGPT's Dot, of Muse and of Gemini's Agent page, and the menu of Claude Duet.
+- The window or panel of ChatGPT's Dot, of Muse and of Gemini's Agent page, and the menu and selected channel window of Claude Duet. The channel picker also reads channel names from Duet's sidebar.
 - Whether an agent's app is installed and running, and its version.
 - Whether a full-screen app is in front and how long keyboard and mouse have been idle. YourTurnBar does not record what you type.
 
@@ -34,7 +34,7 @@ To reach a closed window and to find the desktop a window is on, YourTurnBar loo
 
 | What | Where | How long |
 |---|---|---|
-| Messages and answered requests | `~/Library/Application Support/YourTurnBar`, one JSON file per agent, readable only by your user account. YourTurnBar marks the folder to be left out of backups. | 30 days, changeable in Settings, and at most 500 messages per agent |
+| Messages and answered requests | `~/Library/Application Support/YourTurnBar`, one JSON file per agent or selected Duet channel, readable only by your user account. YourTurnBar marks the folder to be left out of backups. | 30 days, changeable in Settings, and at most 500 messages per agent |
 | Digests of recent messages, to tell old from new | In the same files | Until newer ones replace them or you delete the files |
 | Settings | macOS user defaults | Until you delete them |
 
@@ -50,11 +50,13 @@ Notifications name the agent and the kind of request. They never contain message
 
 - It reads the agents' apps regularly.
 - It opens hidden details of a request, so that you can see what you would allow.
-- It sends a message that **you** put in the queue, as soon as the agent can take it. If the agent asks something new first, the message waits for you.
+- It sends a message that **you** put in the queue for Dot, Muse or Gemini, as soon as the agent can take it. If the agent asks something new first, the message waits for you. A queued Duet draft always needs you to choose Send.
 - It opens the Dot's panel, wakes Muse or opens Gemini's Agent page for a moment after about 20 idle seconds. Each has its own switch in Settings.
 - If Gemini is hidden, shows another page and has no draft in its input, YourTurnBar changes it back to the Agent page. This does not wait for idle seconds and has no switch, but it happens at most every 30 seconds.
 
 It never approves, denies or picks an option by itself. An approval takes your click, or Space on the button you selected. Return never approves. The request is read again right before it is pressed. If it changed, nothing is pressed.
+
+Choosing a Duet channel or clicking Reconnect can open a native Duet window. Reading a channel does not open or navigate a window on its own.
 
 Some functions make an agent's own app use the network, for example **Check for Updates…**. They run only when you choose them.
 

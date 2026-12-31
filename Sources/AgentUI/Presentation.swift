@@ -24,6 +24,7 @@ enum PanelAction: Hashable {
     case acknowledgeDamage([AgentID])
 
     case send(AgentID)
+    case sendDuet(UUID)
     case sendQueued(AgentID, OutgoingMessage, flash: Bool)
     /// Although the vendor is asleep.
     case sendQueuedAsleep(AgentID, OutgoingMessage)
@@ -43,6 +44,7 @@ enum PanelAction: Hashable {
             .resolve(let id, _, _),
             .prepare(let id), .refresh(let id), .perform(let id, _, _):
             return id
+        case .sendDuet: return .duet
         default: return nil
         }
     }
@@ -53,7 +55,8 @@ enum PanelAction: Hashable {
         // A call must be possible to end at any moment.
         case .perform(_, let function, _) where function.id == .endCall: return false
         case .answer, .askAlways, .cancelAlways, .treatAsNew, .settleCard, .settleItem, .handOff, .acknowledgeDamage: return true
-        case .perform, .sendQueued, .sendQueuedAsleep, .takeBackQueued, .resolve, .answerNotificationOffer, .dismissIconNotice: return true
+        case .perform, .sendDuet, .sendQueued, .sendQueuedAsleep, .takeBackQueued, .resolve, .answerNotificationOffer, .dismissIconNotice:
+            return true
         default: return false
         }
     }
@@ -97,6 +100,7 @@ struct CardModel: Hashable, Identifiable {
     var body = ""
     var bodyLayout: MessageLayout?
     var isQuickReply = false
+    var isReference = false
     var usesSharedCardStyle: Bool { [.muse, .gemini, .duet].contains(agent.id) }
     /// Long questions are cut on the home page. Text that belongs to an approval never is.
     var bodyLineLimit: Int?
@@ -311,6 +315,7 @@ struct Presenter {
         }
         if state.link == .connecting { return "Connecting…" }
         if Self.isMenuOnly(state) { return Self.isDuetWaiting(state) ? "Needs attention, menu only" : "Menu only" }
+        if let reason = duetConnectionStatus(state) { return reason }
         switch state.activity {
         case .inCall: return "In call"
         case .stuck(let since): return "Working for \(Wording.duration(now.timeIntervalSince(since))), longer than usual"
@@ -320,6 +325,7 @@ struct Presenter {
         switch state.send {
         case .sending: return "Sending…"
         case .queued(_, let hold):
+            if hold == .awaitingConfirmation { return "Draft ready for review" }
             // Text of the user in the vendor's field is in the way then, and not the connection.
             if hold == .waitingForWarmUp, !state.isWakingUp, !state.blockers.contains(.foreignDraft), case .failed = state.preparation {
                 return state.isAsleep ? "Reconnect failed, 1 message queued" : "Preparation failed, 1 message queued"
@@ -402,8 +408,17 @@ struct Presenter {
         }
         if works { return HeaderStatus(text: "Working", isWorking: true) }
         if case .pending? = Self.lastOwn(state)?.vendorDelivery, !isHanging(state) { return HeaderStatus(text: "Delivering…") }
+        if let reason = duetConnectionStatus(state) { return HeaderStatus(text: reason) }
         if state.send == .unavailable, !state.capabilities.has(.sendMessage) { return HeaderStatus(text: "Read only") }
         return HeaderStatus()
+    }
+
+    private func duetConnectionStatus(_ state: AgentState) -> String? {
+        guard state.id == .duet, state.send == .unavailable, !state.capabilities.has(.sendMessage),
+            let problem = state.link.problem
+        else { return nil }
+        if problem == .duetChannelUnavailable { return "Channel window unavailable" }
+        return Wording.problem(problem, state.identity, conversationName: state.conversationName).title
     }
 
     /// The vendor's word about delivery only ever concerns this one.
@@ -537,6 +552,9 @@ struct Presenter {
                 if agents.isEmpty {
                     home.emptyTitle = "No agents shown"
                     home.emptyText = "Choose Manage to turn agents on. Agents appear when their apps are installed."
+                } else if let scoped = agents.first(where: { $0.capabilities[.readMessages] == .limited(.singleConversation) }) {
+                    home.emptyTitle = "No open items found"
+                    home.emptyText = "For Duet, the selected channel \(scoped.conversationName ?? "Everything") is checked."
                 } else {
                     home.emptyTitle = "Nothing needs attention"
                 }
@@ -699,6 +717,10 @@ struct Presenter {
                 PanelButton(id: id + "/reply", title: "Reply", action: .openAgent(state.id)),
                 dismiss(id + "/settle", .settleItem(state.id, item.id), agent),
             ]
+        case .draftReady:
+            model.symbol = "doc.text"
+            model.title = "Draft ready for review"
+            model.buttons = [PanelButton(id: id + "/review", title: "Review Draft", action: .openAgent(state.id))]
         case .uncertain:
             (model.symbol, model.kind) = Self.unconfirmedKind
             model.bodyLineLimit = 3
@@ -792,6 +814,14 @@ struct Presenter {
             model.buttons = [button("open", "Open \(app)", .openVendor(state.id)), settle("Mark as Done")]
             return model
         case .looksAnswered(let record):
+            if state.id == .duet, card.continuityKey != nil {
+                model.symbol = "arrow.up.right.square"
+                model.kind = "Duet question"
+                model.title = card.body.isEmpty ? "Duet quick replies" : ""
+                model.note = "YourTurnBar couldn’t verify this turn. Open Duet to see its current question."
+                model.buttons = [button("open", "Open \(app)", .openVendor(state.id))]
+                return model
+            }
             if memory.treatedAsNew.contains(.init(state.id, card)) { isNew = true; break }
             model.symbol = "doc.on.doc"
             model.kind = "Possible duplicate"
@@ -827,6 +857,12 @@ struct Presenter {
             model.tone = .neutral
             if isHome { model.bodyLineLimit = 6 } else if state.items.last?.text == card.body { model.body = "" }
             if model.body.isEmpty && !model.isQuickReply { model.title = "Choose an option" }
+            // Quick replies without a question. Upstream's title for them is not in our words.
+            if state.id == .duet, card.hasStableIdentity, card.body.isEmpty, !model.isQuickReply { model.title = "Choose a quick reply" }
+            if state.id == .duet, state.blockers.contains(.foreignDraft) {
+                isLocked = true
+                model.note = "Duet has unsent text. Send or remove it in Duet before choosing a reply."
+            }
             model.buttons = card.options.map { option($0) }
             // Some choices are only taken for one. This puts them aside without an answer.
             if pressed == nil { model.buttons.append(settle("Dismiss")) }
@@ -865,7 +901,7 @@ struct Presenter {
                 button("handoff", "Open \(app)", .handOff(state.id, card.handOffFunction), style: .prominent), settle("Mark as Done"),
             ]
         case .reference:
-            (model.symbol, model.kind, model.tone) = ("doc.text", "Confirmation details", .neutral)
+            (model.symbol, model.kind, model.tone) = ("doc.text", agent.id == .duet ? "Reference" : "Confirmation details", .neutral)
             model.title = card.title
             model.age = ""
         case .retry:
@@ -1061,10 +1097,58 @@ struct Presenter {
             let willShow = state.capabilities.has(.readMessages) && !hasUnreadableNews(state)
             model.emptyText = state.link == .connecting ? "Reading…" : Self.noRecord + (willShow ? ". New messages appear here." : "")
         }
-        model.cards = state.cards.filter { isWorthShowing($0, state) }.map { card($0, state, id: "card." + $0.id, isHome: false) }
+        let recentDuetCode = state.id == .duet ? Self.removeRepeatedDuetCode(from: &model.messages) : []
+        let shownDuetBlocks: Set<MessageBlock> =
+            state.id == .duet
+            ? Set(model.messages.lazy.filter { $0.author == .agent }.flatMap { $0.layout?.blocks ?? [] }) : []
+        model.cards = state.cards.compactMap { entry in
+            guard isWorthShowing(entry, state) else { return nil }
+            var shown = entry
+            if state.id == .duet, entry.card.kind == .reference, let layout = entry.card.bodyLayout {
+                if entry.id.hasPrefix("duet-transcript-links.") {
+                    let remaining = layout.blocks.filter { !shownDuetBlocks.contains($0) }
+                    guard !remaining.isEmpty else { return nil }
+                    let links = MessageLayout(remaining)
+                    shown.card.bodyLayout = links
+                    shown.card.body = links.copyText
+                } else if layout.blocks.count == 1, let block = layout.blocks.first,
+                    let code = Self.duetCodeKey(block), recentDuetCode.contains(code)
+                {
+                    return nil
+                }
+            }
+            var rendered = card(shown, state, id: "card." + entry.id, isHome: false)
+            rendered.isReference = entry.card.kind == .reference
+            return rendered
+        }
         model.bottom = bottom
         model.input = input(state)
         return model
+    }
+
+    private static func duetCodeKey(_ block: MessageBlock) -> String? {
+        guard case .code(let code, _) = block else { return nil }
+        return code.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .newlines)
+    }
+
+    /// When Duet scrolls, a continuation can be redrawn with the same code under a different row.
+    /// Keep the rest of each row and preserve identical code in separate turns.
+    private static func removeRepeatedDuetCode(from messages: inout [MessageModel]) -> Set<String> {
+        var seen: Set<String> = []
+        for index in messages.indices {
+            let message = messages[index]
+            if message.author != .agent || !message.pause.isEmpty { seen.removeAll() }
+            guard message.author == .agent, let layout = message.layout else { continue }
+            let blocks = layout.blocks.filter { block in
+                guard let key = duetCodeKey(block) else { return true }
+                return !seen.contains(key)
+            }
+            if blocks.count != layout.blocks.count {
+                messages[index].layout = blocks.isEmpty ? nil : MessageLayout(blocks, source: layout.source)
+            }
+            seen.formUnion(layout.blocks.compactMap(duetCodeKey))
+        }
+        return seen
     }
 
     /// An answered card is only interesting until the agent has gone on.
@@ -1148,7 +1232,7 @@ struct Presenter {
         let isOff = Self.isOff(state)
         // The message about preparing says it already.
         if !isOff, reason == .needsWarmUp { return nil }
-        let words = Wording.problem(reason, state.identity)
+        let words = Wording.problem(reason, state.identity, conversationName: state.conversationName)
         var buttons: [PanelButton] = []
         if reason == .needsWarmUp, state.id == .gemini { return geminiPage(state, words) }
         if reason == .noPermission {
@@ -1160,14 +1244,20 @@ struct Presenter {
                     id: "link/prepare", title: "Prepare Now", action: .prepare(state.id),
                     isEnabled: !memory.isKeyboardAway && !isBusy(state)))
         }
-        if words.offersRetry {
-            buttons.append(PanelButton(id: "link/refresh", title: "Refresh", action: .refresh(state.id), isEnabled: !isBusy(state)))
+        let needsDuetWindow = state.id == .duet && (reason == .duetChannelUnavailable || reason == .notRunning)
+        if words.offersRetry || needsDuetWindow {
+            buttons.append(
+                PanelButton(
+                    id: "link/refresh", title: needsDuetWindow ? "Reconnect" : "Refresh",
+                    action: .refresh(state.id), isEnabled: !isBusy(state)))
         }
         if words.offersVendor { buttons.append(openVendor(state, "link")) }
-        let stored = isOff && !state.items.isEmpty ? " " + Self.showsStored : ""
+        let stored = (isOff || needsDuetWindow) && !state.items.isEmpty ? " " + Self.showsStored : ""
+        // These words say already that it is only a part.
+        let saysPart = reason == .interfaceChanged(code: "duet-message-rows")
         return BannerModel(
             id: "link", symbol: reason == .paused ? "pause.circle" : isOff ? "eye.slash" : nil,
-            title: isOff ? words.title : "Only part could be read. " + words.title, text: words.text + stored,
+            title: isOff || saysPart ? words.title : "Only part could be read. " + words.title, text: words.text + stored,
             isWarning: true, buttons: buttons)
     }
 
@@ -1312,18 +1402,19 @@ struct Presenter {
     /// The one message that waits: what for, the whole text, and the ways on.
     private func queue(_ message: OutgoingMessage, _ hold: QueueHold, _ state: AgentState) -> BannerModel {
         let name = state.identity.name, isBusy = isBusy(state)
+        let duet = state.id == .duet
         var banner = BannerModel(id: "queue", symbol: "clock", quote: message.text)
         var send = PanelButton(
-            id: "queue/send", title: "Send Now", action: .sendQueued(state.id, message, flash: true),
+            id: "queue/send", title: "Send Now", action: .sendQueued(state.id, message, flash: !duet),
             isEnabled: !isBusy && !memory.isKeyboardAway)
         /// Sends although it may get lost or be taken for the answer.
         func anyway() {
             send.title = "Send Anyway"
             send.action = .sendQueued(state.id, message, flash: false)
         }
-        banner.hint = state.id == .gemini ? "" : "Sending now shows \(Wording.surface(state.identity)) for about 0.1 s."
+        banner.hint = duet || state.id == .gemini ? "" : "Sending now shows \(Wording.surface(state.identity)) for about 0.1 s."
         switch hold {
-        case .waitingForReply, .waitingForWarmUp, .replyNotReadable:
+        case .waitingForReply, .waitingForWarmUp, .replyNotReadable, .awaitingConfirmation:
             if state.isAsleep, hold == .waitingForWarmUp { return asleepQueue(message, state) }
             if isSlowToWake(state), hold == .waitingForWarmUp {
                 return BannerModel(
@@ -1358,7 +1449,16 @@ struct Presenter {
         }
         switch hold {
         // With a message waiting nobody says whether it is the pop-up or the panel. Both are windows.
+        case .waitingForReply where duet:
+            banner.title = "Draft queued while Duet replies"
+            banner.text = "Review the reply before sending."
+            banner.buttons = [takeBack(message, state)]
+            return banner
         case .waitingForReply: banner.title = Self.showsPopUp(state) ? "Sends when \(name)’s window closes" : "Sends when \(name) replies"
+        case .awaitingConfirmation:
+            banner.title = "Draft ready for review"
+            banner.text = "Read Duet’s reply, then choose Send."
+            send.title = "Send"
         case .waitingForWarmUp:
             banner.title = "Sends once \(name) is prepared"
             banner.hint = Wording.preparing(state.identity)
@@ -1366,6 +1466,11 @@ struct Presenter {
             (banner.symbol, banner.isWarning) = (nil, true)
             banner.title = "Not sent: \(name) asked another question"
             banner.hint = ""
+            if duet {
+                banner.text = "The draft is preserved. Answer Duet’s question before sending it."
+                banner.buttons = [openVendor(state, "queue"), takeBack(message, state)]
+                return banner
+            }
             anyway()
         // Before `.failed`, of which it is one.
         case .replyNotReadable:
@@ -1373,6 +1478,10 @@ struct Presenter {
             banner.title = "Not sent: the reply can’t be read"
             banner.text = "\(name) may have asked a question."
             banner.hint = ""
+            if duet {
+                banner.buttons = [openVendor(state, "queue"), takeBack(message, state)]
+                return banner
+            }
             anyway()
         case .failed(let failure):
             (banner.symbol, banner.isWarning) = (nil, true)
@@ -1390,8 +1499,13 @@ struct Presenter {
                 banner.hint = Wording.sendingWhileBusy
             // Without this permission the backend refuses while it is busy.
             default:
-                send.action = .sendQueued(state.id, message, flash: true)
-                banner.hint = "\(name) is busy. " + Wording.sendingWhileBusy
+                if duet {
+                    send.isEnabled = false
+                    banner.hint = "Duet is still replying."
+                } else {
+                    send.action = .sendQueued(state.id, message, flash: true)
+                    banner.hint = "\(name) is busy. " + Wording.sendingWhileBusy
+                }
             }
         }
         // Sending now still opens it.
@@ -1587,7 +1701,7 @@ struct Presenter {
         }
         let isEmpty = Self.isBlank(memory.drafts[state.id] ?? "")
         var input = InputModel(
-            placeholder: "Message \(state.identity.name)", isEditable: isEditable,
+            placeholder: Self.placeholder(state), isEditable: isEditable,
             send: PanelButton(
                 id: "send", title: title, action: .send(state.id), isEnabled: canSend && !isOff && !isBusy && !isEmpty, style: .prominent))
         if isOff || state.send == .unavailable { input.send.help = "Sending is not available now. The text is kept." }
@@ -1598,6 +1712,16 @@ struct Presenter {
                 isEnabled: isEditable)
         }
         return input
+    }
+
+    /// The channel goes along as long as it fits on one line.
+    static func placeholder(_ state: AgentState) -> String {
+        let name = state.identity.name
+        guard let conversation = state.conversationName else { return "Message \(name)" }
+        let whole = "Message \(name) in \(conversation)", limit = 40
+        if whole.count <= limit { return whole }
+        let short = "Message \(conversation)"
+        return short.count <= limit ? short : short.prefix(limit - 1) + "…"
     }
 
     // MARK: Functions
@@ -1618,7 +1742,9 @@ struct Presenter {
             groups[groups.count - 1].rows.append(
                 FunctionModel(
                     id: "fn:icon", title: "These actions need Duet’s menu bar icon",
-                    effect: "If the icon is hidden and Duet restarts, the menu may not be readable.", isVerified: true))
+                    effect:
+                        "If the icon is hidden and Duet restarts, the menu may not be readable. The conversation uses a background window of the selected channel.",
+                    isVerified: true))
         }
         return groups.filter { !$0.rows.isEmpty }
     }

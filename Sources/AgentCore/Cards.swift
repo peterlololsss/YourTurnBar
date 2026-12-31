@@ -65,8 +65,50 @@ public struct ResponseWindow: Hashable, Sendable {
         self.workedAfter = workedAfter
         self.tooLateAfter = tooLateAfter
     }
-    /// Measured: 57 s was in time, about 108 s was too late. The limit in between is unknown.
+    /// Measured 2026-12-24: 57 s was in time, about 108 s was too late. The limit in between is unknown.
     public static let muse = ResponseWindow(workedAfter: 57, tooLateAfter: 108)
+}
+
+/// Durable evidence for a Duet question. Clocks and displayed message counts can change on redraw.
+public struct DuetTurn: Codable, Hashable, Sendable {
+    public struct Row: Codable, Hashable, Sendable {
+        let position: Int
+        let digest: String
+        let isUser: Bool
+
+        public init(position: Int, text: String, isUser: Bool) {
+            self.position = position
+            self.digest = ActionCard.digest([isUser ? "user" : "agent", text])
+            self.isUser = isUser
+        }
+    }
+
+    let position: Int
+    let transcript: [Row]
+
+    public init(position: Int, transcript: [Row]) {
+        self.position = position
+        self.transcript = Array(transcript.filter { $0.position <= position }.suffix(12))
+    }
+
+    func follows(_ previous: Self) -> Bool {
+        guard position > previous.position, let anchor = previous.transcript.last,
+            anchor.position == previous.position,
+            let end = transcript.firstIndex(of: anchor),
+            transcript[end...].dropFirst().contains(where: \.isUser)
+        else { return false }
+        // The whole visible overlap must agree, so a shifted or replaced transcript is not a new turn.
+        return zip(previous.transcript.reversed(), transcript[...end].reversed()).allSatisfy { $0 == $1 }
+    }
+
+    func matches(_ previous: Self) -> Bool {
+        guard let last = transcript.last, let oldLast = previous.transcript.last,
+            last.position == position, oldLast.position == previous.position, last.digest == oldLast.digest
+        else { return false }
+        let overlap = min(transcript.count, previous.transcript.count)
+        guard position == previous.position || overlap >= 2 else { return false }
+        return transcript.suffix(overlap).map(\.digest) == previous.transcript.suffix(overlap).map(\.digest)
+    }
 }
 
 public struct ActionCard: Hashable, Sendable, Identifiable {
@@ -88,11 +130,17 @@ public struct ActionCard: Hashable, Sendable, Identifiable {
     /// True if the vendor keeps showing the card, still pressable, after it was answered (Dot).
     /// Muse removes an answered request within a second, so there the same words later mean a new request.
     public var staysAfterAnswer: Bool
+    /// The vendor exposes a distinct, durable appearance key. The same words can be a different request.
+    public var hasStableIdentity: Bool
+    /// Content that may identify the same turn when its vendor appearance key changes.
+    public var continuityKey: String?
+    public var duetTurn: DuetTurn?
 
     public init(
         id: String, kind: CardKind, title: String, body: String = "", details: CardDetails = .none,
         options: [CardOption], responseWindow: ResponseWindow? = nil, handOffFunction: VendorFunctionID? = nil,
-        staysAfterAnswer: Bool = true, bodyLayout: MessageLayout? = nil, isQuickReply: Bool = false
+        staysAfterAnswer: Bool = true, hasStableIdentity: Bool = false, continuityKey: String? = nil,
+        duetTurn: DuetTurn? = nil, bodyLayout: MessageLayout? = nil, isQuickReply: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -105,6 +153,9 @@ public struct ActionCard: Hashable, Sendable, Identifiable {
         self.responseWindow = responseWindow
         self.handOffFunction = handOffFunction
         self.staysAfterAnswer = staysAfterAnswer
+        self.hasStableIdentity = hasStableIdentity
+        self.continuityKey = continuityKey
+        self.duetTurn = duetTurn
     }
 
     /// Everything the user saw. An answer is accepted only while this is unchanged.

@@ -6,9 +6,13 @@ struct ConversationView: View {
     let model: PanelModel
     let content: ConversationModel
     var notice: NoticeLine?
+    @State private var showsDuetReferences = false
 
     var body: some View {
         header
+        if content.agent.id == .duet, let channel = model.duetChannel {
+            duetChannelPicker(channel)
+        }
         if content.showsFunctions {
             FunctionsView(model: model, groups: content.functions)
                 .layoutValue(key: CappedStack.Flexible.self, value: .init(order: 0, minimum: 0))
@@ -26,13 +30,33 @@ struct ConversationView: View {
                 .layoutValue(key: CappedStack.Flexible.self, value: .init(order: 2, minimum: 60))
             }
             TranscriptView(model: model, content: content)
-                .layoutValue(key: CappedStack.Flexible.self, value: .init(order: 0, minimum: 60, ideal: TranscriptView.ideal(content)))
+                .id(content.agent.id == .duet ? model.duetChannelVisit : nil)
+                .layoutValue(
+                    key: CappedStack.Flexible.self,
+                    value: .init(
+                        order: 0, minimum: 60, ideal: TranscriptView.ideal(content),
+                        measuredIdeal: TranscriptView.fillsViewport(content) ? PanelView.maxHeight : nil
+                    ))
             if !content.cards.isEmpty || !content.bottom.isEmpty {
                 ScrollingArea(model: model) {
                     VStack(spacing: 0) {
-                        ForEach(content.cards) { card in
-                            Hairline(leading: card.id == content.cards.first?.id ? 0 : Style.edgeX)
+                        let references = content.agent.id == .duet ? content.cards.filter(\.isReference) : []
+                        let active = references.isEmpty ? content.cards : content.cards.filter { !$0.isReference }
+                        ForEach(active) { card in
+                            Hairline(leading: card.id == active.first?.id ? 0 : Style.edgeX)
                             CardView(model: model, card: card, isHome: false).id(card.id)
+                        }
+                        if !references.isEmpty {
+                            Hairline()
+                            DisclosureGroup("Duet details (\(references.count))", isExpanded: $showsDuetReferences) {
+                                ForEach(references) { card in
+                                    CardView(model: model, card: card, isHome: false).id(card.id)
+                                }
+                            }
+                            .font(Style.label)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .onChange(of: model.duetChannelVisit) { _, _ in showsDuetReferences = false }
                         }
                         ForEach(content.bottom) { banner in
                             Hairline()
@@ -44,11 +68,70 @@ struct ConversationView: View {
             }
             if let input = content.input {
                 InputLine(model: model, agent: content.agent.id, input: input).id(content.agent.id)
+                    .id(content.agent.id == .duet ? model.duetChannelVisit : nil)
                     .padding(
                         EdgeInsets(top: content.cards.isEmpty && content.bottom.isEmpty ? 8 : 3, leading: 12, bottom: 12, trailing: 12))
             }
         }
         if let notice { notice.layoutValue(key: CappedStack.Notice.self, value: true) }
+    }
+
+    private func duetChannelPicker(_ channel: DuetChannel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                model.toggleDuetChannelPicker()
+            } label: {
+                Label(
+                    model.switchingDuetChannel ? "Switching channel…" : channel.name,
+                    systemImage: "number"
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .trailing) {
+                    Image(systemName: "chevron.up.chevron.down").font(Style.label)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Channel, " + channel.name)
+            .disabled(model.switchingDuetChannel)
+            if model.showsDuetChannels {
+                if model.loadingDuetChannels { Text("Reading channels…").foregroundStyle(Style.ink2) }
+                if !model.loadingDuetChannels && !model.duetChannels.isEmpty {
+                    Text("Selecting a channel can open a new Duet window. Existing windows stay on their channels.").foregroundStyle(
+                        Style.ink2)
+                }
+                if !model.loadingDuetChannels && model.duetChannels.isEmpty {
+                    Text("Open a window in Claude Duet to list its channels.").foregroundStyle(Style.ink2)
+                }
+                if let problem = model.duetChannelProblem { Text(problem).foregroundStyle(Style.ink2) }
+                if !model.duetChannels.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.duetChannels) { item in
+                                Button {
+                                    model.chooseDuetChannel(item)
+                                } label: {
+                                    Label(item.name, systemImage: item.slug == channel.slug ? "checkmark" : "number")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 145)
+                    .disabled(model.loadingDuetChannels || model.switchingDuetChannel)
+                }
+                HStack {
+                    Button("Refresh Channels") { model.reloadDuetChannels() }
+                        .disabled(model.loadingDuetChannels || model.switchingDuetChannel)
+                    Button("Open Claude Duet") { model.host.openVendorApp(.duet) }
+                        .disabled(model.switchingDuetChannel)
+                }
+            }
+        }
+        .font(Style.label)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Hairline() }
     }
 
     private var header: some View {
@@ -87,46 +170,73 @@ private struct TranscriptView: View {
     /// Little text stands at the bottom, next to what follows. The room it fills is less when cards need it.
     @State private var visibleHeight = TranscriptView.ideal
 
+    // Each row is at least 16 points and has at least 12 points between rows.
+    static func fillsViewport(_ content: ConversationModel) -> Bool {
+        CGFloat(content.messages.count) * 28 - 12 >= PanelView.maxHeight
+    }
+
     private var unread: Set<UUID> {
         let items = model.agents.first { $0.id == content.agent.id }?.items ?? []
         return Set(items.filter { !$0.isRead && $0.author != .user }.map(\.id))
     }
 
     var body: some View {
-        let unread = unread
+        let fillsViewport = Self.fillsViewport(content)
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(content.messages.enumerated()), id: \.element.id) { index, message in
-                        let startsTurn = index == 0 || content.messages[index - 1].author != message.author || !message.pause.isEmpty
-                        MessageView(
-                            message: message, agent: content.agent, isUnread: unread.contains(message.id), startsTurn: startsTurn,
-                            isStored: content.isOff
-                        )
-                        .padding(.top, index == 0 ? 0 : startsTurn ? 12 : 4)
-                        .id(message.id)
-                    }
-                    if !content.emptyText.isEmpty {
-                        Text(content.emptyText).font(Style.label).foregroundStyle(Style.ink2).padding(.leading, Style.edgeX).padding(
-                            .trailing, Style.margin)
+                Group {
+                    if fillsViewport {
+                        LazyVStack(alignment: .leading, spacing: 0) { rows }
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) { rows }
                     }
                 }
                 .padding(.vertical, Self.ideal(content) > 0 ? 12 : 0)
-                .frame(maxWidth: .infinity, minHeight: min(Self.ideal(content), visibleHeight), alignment: .bottomLeading)
+                .frame(
+                    maxWidth: .infinity, minHeight: fillsViewport ? 0 : min(Self.ideal(content), visibleHeight),
+                    alignment: .bottomLeading
+                )
                 .background { TranscriptScroller { model.scrollTranscript = $0 }.accessibilityHidden(true) }
             }
             .defaultScrollAnchor(.bottom)
             .background {
-                GeometryReader { space in
-                    Color.clear
-                        .onAppear { visibleHeight = space.size.height }
-                        .onChange(of: space.size.height) { _, height in visibleHeight = height }
+                if !fillsViewport {
+                    GeometryReader { space in
+                        Color.clear
+                            .onAppear { visibleHeight = space.size.height }
+                            .onChange(of: space.size.height) { _, height in visibleHeight = height }
+                    }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .onChange(of: content.messages.last?.id) { _, last in
                 if let last { proxy.scrollTo(last, anchor: .bottom) }
             }
+        }
+    }
+
+    @ViewBuilder private var rows: some View {
+        let unread = unread
+        ForEach(Array(content.messages.enumerated()), id: \.element.id) { index, message in
+            let startsTurn = index == 0 || content.messages[index - 1].author != message.author || !message.pause.isEmpty
+            MessageView(
+                message: message, agent: content.agent, isUnread: unread.contains(message.id),
+                startsTurn: startsTurn, isStored: content.isOff
+            )
+            .padding(.top, index == 0 ? 0 : startsTurn ? 12 : 17)
+            .overlay(alignment: .top) {
+                if !startsTurn && message.author != .user {
+                    Hairline(leading: Style.edgeX)
+                        .padding(.trailing, Style.margin)
+                        .offset(y: 8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .id(message.id)
+        }
+        if !content.emptyText.isEmpty {
+            Text(content.emptyText).font(Style.label).foregroundStyle(Style.ink2)
+                .padding(.leading, Style.edgeX).padding(.trailing, Style.margin)
         }
     }
 }
@@ -213,20 +323,24 @@ private struct InputLine: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Style.wideRadius, style: .continuous)
-        HStack(alignment: .bottom, spacing: 4) {
+        let scoped = agent == .duet && model.duetChannel != nil
+        let visit = model.duetChannelVisit
+        var send = input.send
+        if scoped { send.action = .sendDuet(visit); send.isEnabled = send.isEnabled && !model.switchingDuetChannel }
+        return HStack(alignment: .bottom, spacing: 4) {
             MessageInput(
                 text: model.draft(agent), placeholder: input.placeholder,
-                isEditable: input.isEditable, focusRequest: model.focusRequest, wantsFocus: model.focus == .input,
-                onChange: { model.drafts[agent] = $0 },
-                onSubmit: { model.send(agent) },
+                isEditable: input.isEditable && (!scoped || !model.switchingDuetChannel),
+                focusRequest: model.focusRequest, wantsFocus: model.focus == .input,
+                onChange: { if scoped { model.editDuetDraft($0, visit: visit) } else { model.drafts[agent] = $0 } },
+                onSubmit: { if scoped { model.sendDuet(visit: visit) } else { model.send(agent) } },
                 onKey: { model.handle($0) }, onFocus: { model.inputTookFocus() })
             if let dictation = input.dictation {
                 IconButton(model: model, button: dictation, symbol: input.isDictating ? "mic.fill" : "mic", isOn: input.isDictating)
                     .frame(height: MessageInput.minHeight)
             }
             // With nothing to send it is only a word. It must not call for a press.
-            PanelButtonView(model: model, button: input.send, weight: input.send.isEnabled ? nil : .quiet).frame(
-                height: MessageInput.minHeight)
+            PanelButtonView(model: model, button: send, weight: send.isEnabled ? nil : .quiet).frame(height: MessageInput.minHeight)
         }
         .padding(4)
         .background(input.isEditable ? Style.field : Style.panel, in: shape)

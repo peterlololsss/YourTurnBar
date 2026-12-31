@@ -5,7 +5,7 @@ public protocol AgentStore: Sendable {
     /// Changes and saves in one step. Limits are applied on every save.
     @discardableResult
     func update<T: Sendable>(_ agent: AgentID, _ change: @Sendable (inout AgentArchive) -> T) async -> T
-    /// nil = all agents.
+    /// nil = all agents. Duet stands for all of its channels.
     func clearHistory(_ agent: AgentID?) async
     /// Any problem of any agent. The app keeps working from memory and must say so.
     func problem() async -> AgentFailure?
@@ -87,7 +87,13 @@ public actor LocalStore: AgentStore {
     }
 
     public func clearHistory(_ agent: AgentID?) {
-        for id in agent.map({ [$0] }) ?? storedAgents() {
+        let ids =
+            switch agent {
+            case nil: storedAgents()
+            case .duet?: [.duet] + storedAgents().filter { $0 != .duet && DuetChannel.isArchive($0) }
+            case let agent?: [agent]
+            }
+        for id in ids {
             update(id) { $0.clearHistory() }
             for suffix in [Self.damaged, Self.damagedSeen] { try? FileManager.default.removeItem(at: url(id, suffix)) }
             loadFailures.remove(id)

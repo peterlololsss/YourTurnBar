@@ -42,6 +42,38 @@ final class UnreadHintTests: XCTestCase {
         return await Stage(backends: [backend])
     }
 
+    func testDuetKeepsPartialRowWarningInConversationInsteadOfFailingMenuIcon() async {
+        let backend = ScriptedBackend(.duet)
+        show(backend, nil, .unknown, link: .partial(.interfaceChanged(code: "duet-message-rows")))
+        let stage = await Stage(backends: [backend])
+        XCTAssertEqual(stage.model.iconState, .quiet)
+        let conversation = Presenter(now: stage.model.clock, memory: stage.model.memory)
+            .conversation(stage.state(.duet), showsFunctions: false)
+        XCTAssertTrue(conversation.top.contains { $0.id == "link" })
+
+        var capabilities = CapabilitySet.all
+        capabilities[.vendorFunctions] = .unavailable(.notNow)
+        show(backend, nil, .unknown, link: .partial(.interfaceChanged(code: "duet-message-rows")), capabilities: capabilities)
+        await stage.settle(0.1)
+        XCTAssertEqual(stage.model.iconState, .cannotRead)
+        await stage.end()
+    }
+
+    func testRefreshingPartialDuetKeepsThePartialBannerWithoutASecondFailureNotice() async {
+        let backend = ScriptedBackend(.duet)
+        show(backend, ["Readable reply"], .unknown, link: .partial(.interfaceChanged(code: "duet-message-rows")))
+        let stage = await Stage(backends: [backend])
+        stage.model.route = .agent(.duet)
+        stage.skipClickDelay()
+        stage.click("Refresh")
+        await stage.wait("refresh finished") { !stage.model.memory.refreshing.contains(.duet) }
+        XCTAssertNil(stage.model.notice)
+        XCTAssertEqual(
+            stage.model.conversation?.top.first(where: { $0.id == "link" })?.title,
+            "Some Duet messages can’t be read")
+        await stage.end()
+    }
+
     /// The Dot's rows vanish some time after a reply, and records can be cleared. That is not "no conversation".
     func testNothingStoredIsNotNoConversation() async {
         func texts(_ stage: Stage) -> [String?] {
