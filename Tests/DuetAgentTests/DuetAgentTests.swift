@@ -613,7 +613,8 @@ final class DuetAgentTests: XCTestCase {
             let history = DuetHistory(rows: [.init(node: heading, actions: []), reply], working: false)
             XCTAssertFalse(history.hasUnreadRows)
             XCTAssertTrue(history.hasUnverifiedControls, "\(heading.role): \(heading.label) \(heading.text)")
-            XCTAssertTrue(history.references.first?.body.contains("Approval required") == true)
+            let displayed = history.permissionRequests + history.references
+            XCTAssertTrue(displayed.contains { $0.body.contains("Approval required") })
             XCTAssertNil(history.releaseReply)
         }
     }

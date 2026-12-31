@@ -87,7 +87,10 @@ final class CallTests: XCTestCase {
         stage.click("Actions")
         stage.skipClickDelay()
         stage.click("Call Transcript")
-        await stage.wait("runs") { stage.button("Call Transcript")?.isEnabled == false }
+        // A button is disabled as soon as the action is scheduled. Wait until the backend is actually running it.
+        await stage.wait("transcript runs") {
+            backend.performed.map(\.id) == [.toggleCallTranscript] && stage.button("Call Transcript")?.isEnabled == false
+        }
         stage.click("End Call")
         await stage.wait("both sent") { backend.performed.map(\.id) == [.toggleCallTranscript, .endCall] }
         await stage.wait("over") { !stage.model.keepsPanelOpen }
