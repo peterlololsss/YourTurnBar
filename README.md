@@ -120,7 +120,7 @@ The full list, including what is stored and how to remove it: [docs/PRIVACY.md](
 ## Known limits
 
 - **It depends on the agents' apps.** YourTurnBar reads what they show, so an update can break an agent until YourTurnBar is updated. It then says "Unsupported version".
-- **Duet follows one channel at a time.** The channel needs its own Duet window, which can stay in the background. Selecting a channel or clicking Reconnect can open a new window. Duet's tool approvals stay in Duet, and its menu needs its own menu bar icon.
+- **Duet follows one channel at a time.** The channel needs its own Duet window, which can stay in the background. Selecting a channel or clicking Reconnect can open a new window. The panel shows recognized permission requests so you can review and decide in Duet. The menu needs Duet's own menu bar icon.
 - **The macOS 27.3 indicator stays.** The pill with a number counts every app that controls another app, and YourTurnBar is one of them.
 - **The vendors' terms** may limit automated use of their apps. Read them and decide for yourself.
 

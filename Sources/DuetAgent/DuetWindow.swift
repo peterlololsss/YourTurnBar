@@ -14,6 +14,11 @@ struct DuetWindow {
     let composerDraft: String?
     let history: DuetHistory
     let hasVisualOrder: Bool
+    let modalPermissions: [ActionCard]
+    var permissionRequests: [ActionCard] {
+        var seen = Set<String>()
+        return (modalPermissions + history.permissionRequests).filter { seen.insert($0.id).inserted }
+    }
     var messages: [ObservedMessage] { history.messages }
 
     enum Failure: Error {
@@ -50,19 +55,29 @@ struct DuetWindow {
                     ["AXOutline", "AXToolbar", "AXTable"].contains($0.role) || isTranscript($0)
                 }), shell.isComplete
         else { return .failure(.timedOut) }
+        let modalPermissions = shell.root.all.filter(DuetPermission.isDialog).compactMap { DuetPermission.card(in: $0) }
+        func modalOnly() -> Result<Self, Failure>? {
+            guard !modalPermissions.isEmpty, isChannel(window, channel: channel) else { return nil }
+            var history = DuetHistory(rows: [], working: false)
+            history.hasUnreadRows = true
+            return .success(
+                Self(
+                    window: window, pane: shell.root, transcript: shell.root, composer: nil, composerDraft: nil,
+                    history: history, hasVisualOrder: false, modalPermissions: modalPermissions))
+        }
         guard
             let pane = shell.root.all.only(where: { node in
                 node.role == "AXGroup" && node.children.contains(where: isTranscript)
             }), let list = pane.children.only(where: isTranscript)
-        else { return .failure(.interfaceChanged) }
+        else { return modalOnly() ?? .failure(.interfaceChanged) }
         let input = controls(in: pane).filter { $0.role == "AXTextArea" && $0.identifier == "chat-input" }
         let composer = input.first?.element
         guard input.count < 2 else { return .failure(.interfaceChanged) }
         let working = isWorking(pane)
-        guard working || composer != nil else { return .failure(.interfaceChanged) }
+        guard working || composer != nil || !modalPermissions.isEmpty else { return .failure(.interfaceChanged) }
         // A navigation during capture must not pair the new transcript with the old window title.
         guard isChannel(window, channel: channel),
-            composer.map({ isComposer($0.label, channel: channel) }) ?? working
+            composer.map({ isComposer($0.label, channel: channel) }) ?? (working || !modalPermissions.isEmpty)
         else {
             return .failure(.channelUnavailable)
         }
@@ -92,7 +107,7 @@ struct DuetWindow {
             }
             let preferred = capture(80, limit: 1.5)
             let recent = preferred?.isComplete == true || Task.isCancelled ? preferred : capture(20, limit: 1.2)
-            guard let recent, recent.isComplete, isTranscript(recent.root) else { return .failure(.timedOut) }
+            guard let recent, recent.isComplete, isTranscript(recent.root) else { return modalOnly() ?? .failure(.timedOut) }
             transcript = recent.root
             hasVisualOrder = hasVisualOrder && positionsIncrease(in: transcript.children)
         } else {
@@ -101,7 +116,7 @@ struct DuetWindow {
         guard let history = readMessages(in: transcript, working: working || transcript.isBusy) else { return .failure(.timedOut) }
         let draftAfter = composer?.text
         guard isChannel(window, channel: channel),
-            composer.map({ isComposer($0.label, channel: channel) }) ?? working
+            composer.map({ isComposer($0.label, channel: channel) }) ?? (working || !modalPermissions.isEmpty)
         else {
             return .failure(.channelUnavailable)
         }
@@ -109,7 +124,7 @@ struct DuetWindow {
             Self(
                 window: window, pane: pane, transcript: transcript, composer: composer,
                 composerDraft: stableDraft(before: draftBefore, after: draftAfter),
-                history: history, hasVisualOrder: hasVisualOrder))
+                history: history, hasVisualOrder: hasVisualOrder, modalPermissions: modalPermissions))
     }
 
     // The native scroll area enumerates onscreen rows before some earlier, offscreen rows.
@@ -185,6 +200,7 @@ struct DuetWindow {
     }
 
     var question: DuetQuestion? {
+        guard permissionRequests.isEmpty else { return nil }
         // Suggested replies are a separate hosting group at the end of the transcript.
         // A toolbar, attachment, or permission button is never a suggested reply.
         let rows = transcript.children

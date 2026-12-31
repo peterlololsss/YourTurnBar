@@ -18,7 +18,7 @@ Last tested on macOS 27.3 with ChatGPT 26.1218, Muse 20.1, Gemini 1.159 and Clau
 | Send a message | Tested | Tested | Tested | The shared conversation backend previously sent to a dedicated channel in the development build. The public build was checked live for reading. |
 | Queue a message until it can be sent | Tested | Tested, while Muse wakes up | Tested | Draft waits for review and an explicit send |
 | Pick one of its options | Tested | Not tested | Tested. YourTurnBar selects the option and then presses Submit. | Suggested reply buttons. The current public build has automated tests for recognition and guards; pressing a real option was not retested. |
-| Allow once, deny | Tested | Partly: file requests, with the code behind the button and not the button itself | Not tested | In the app |
+| Allow once, deny | Tested | Partly: file requests, with the code behind the button and not the button itself | Not tested | Review recognized requests in the panel, decide in Duet. Card recognition has automated tests. |
 | Always allow | Not tested | Not tested | Not tested | In the app |
 | Works with its menu bar icon hidden | Tested | Tested | Tested | No, the icon has to stay |
 
@@ -41,7 +41,7 @@ Last tested on macOS 27.3 with ChatGPT 26.1218, Muse 20.1, Gemini 1.159 and Clau
 
 **Gemini.** The Agent page has to be open in Gemini, though its window may be closed. YourTurnBar can open that page by itself; the window shows for about 0.4 seconds. If Gemini is hidden and shows another page, YourTurnBar changes it back without showing it, unless you left a draft there. Payments and sign-in steps are finished in Gemini.
 
-**Duet.** The panel reads one selected channel from its native window. Select a channel to attach to its open window or, if Duet offers that action, open it in a new window. Existing windows stay on their own channels. Clicking Reconnect may open Duet. Read and send work with the channel window in the background. Recent messages appear in screen order. Usage notices and other references are under Duet details. A queued draft waits for you to review the reply and choose Send. Tool approvals are handled in Duet.
+**Duet.** The panel reads one selected channel from its native window. Select a channel to attach to its open window or, if Duet offers that action, open it in a new window. Existing windows stay on their own channels. Clicking Reconnect may open Duet. Read and send work with the channel window in the background. Recent messages appear in screen order. Usage notices and other references are under Duet details. A queued draft waits for you to review the reply and choose Send. Recognized permission requests appear in Needs attention and in the conversation. The card shows the details Duet exposes and opens Duet for the decision. Requests exposed only in a notification may have no details in the panel.
 
 The steps that show a window run only after about 20 seconds without keyboard or mouse input, while YourTurnBar's panel is closed, and not while YourTurnBar sees a full-screen app in front. Each one has its own switch in Settings.
 

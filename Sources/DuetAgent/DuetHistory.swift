@@ -83,6 +83,7 @@ struct DuetHistory {
     var replyLabels: [String] = []
     var hasReplyControls: Bool { !replyLabels.isEmpty }
     var hasUnverifiedControls = false
+    var permissionRequests: [ActionCard] = []
     var references: [ActionCard] = []
     private(set) var usageFooterNodes: [AXNode] = []
     private(set) var lastMessageIsAtEnd = false
@@ -114,6 +115,13 @@ struct DuetHistory {
             }
             if let labels = row.suggestedReplies {
                 if index == lastContent { replyLabels = labels }
+                detailOwner = nil
+                hasPositionedReply = false
+                continue
+            }
+            if let permission = DuetPermission.card(in: node) ?? DuetPermission.statusCard(node, actions: row.actions) {
+                if !permissionRequests.contains(where: { $0.id == permission.id }) { permissionRequests.append(permission) }
+                hasUnverifiedControls = true
                 detailOwner = nil
                 hasPositionedReply = false
                 continue

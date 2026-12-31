@@ -923,6 +923,11 @@ struct Presenter {
                 model.buttonNote = "Retry restarts the task from the beginning."
             }
             model.buttons = card.options.map { option($0) } + [settle("Dismiss", message: message?.id)]
+        case .approval where state.id == .duet && card.options.isEmpty:
+            model.kind = "Approval"
+            model.title = card.title
+            model.note = "Review and decide in Claude Duet."
+            model.buttons = [button("open", "Review in Claude Duet", .openVendor(state.id), style: .prominent)]
         case .approval:
             let saysWhat = card.saysWhatItAllows
             model.kind = "Approval"

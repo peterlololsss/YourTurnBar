@@ -782,6 +782,50 @@ final class DuetAgentTests: XCTestCase {
         XCTAssertEqual(past.releaseReply?.text, "A completed answer.")
     }
 
+    func testDuetPermissionHeadingStaysVisibleWhenNativeButtonsAreMissing() {
+        let status = DuetHistory.Row(node: AXNode("AXHeading", label: "Approval required…"), actions: [])
+        let history = DuetHistory(rows: [status], working: false)
+        XCTAssertEqual(history.permissionRequests.first?.body, "Approval required…")
+        XCTAssertTrue(history.hasUnverifiedControls)
+        XCTAssertNil(history.releaseReply)
+
+        let text = DuetHistory.Row(
+            node: AXNode("AXStaticText", label: "Claude, 2 of 2", text: "Approval required…"),
+            actions: ["Name:Reply\n", "Name:Report Content\n", "Name:Share\n"])
+        XCTAssertTrue(DuetHistory(rows: [text], working: false).permissionRequests.isEmpty)
+    }
+
+    func testDuetShowsAnActivePermissionCardWithoutOfferingApprovalActions() throws {
+        let heading = AXNode("AXHeading", label: "Approval required")
+        let detail = AXNode("AXStaticText", text: "Read the sample calendar")
+        let allow = AXNode("AXButton", label: "Allow once")
+        let deny = AXNode("AXButton", label: "Deny")
+        let native = AXNode("AXGroup", subrole: "AXHostingView", children: [heading, detail, allow, deny])
+        let reading = DuetHistory(rows: [.init(node: native, actions: [])], working: false)
+        let card = try XCTUnwrap(reading.permissionRequests.first)
+        XCTAssertEqual(card.kind, .approval)
+        XCTAssertTrue(card.body.contains("Read the sample calendar"))
+        XCTAssertTrue(card.options.isEmpty)
+        XCTAssertTrue(reading.hasUnverifiedControls)
+        XCTAssertFalse(reading.hasUnreadRows)
+        XCTAssertTrue(reading.references.isEmpty)
+        XCTAssertNil(reading.releaseReply)
+
+        let sheet = AXNode("AXSheet", label: "Permission request", children: [detail, allow, deny])
+        XCTAssertTrue(DuetPermission.isDialog(sheet))
+        XCTAssertEqual(DuetPermission.card(in: sheet)?.kind, .approval)
+
+        var disabledAllow = allow
+        disabledAllow.isEnabled = false
+        var disabledDeny = deny
+        disabledDeny.isEnabled = false
+        XCTAssertNil(DuetPermission.card(in: AXNode("AXGroup", children: [heading, disabledAllow, disabledDeny])))
+        XCTAssertNil(DuetPermission.card(in: AXNode("AXGroup", children: [AXNode("AXStaticText", text: "Describe approval required")])))
+
+        let choices = AXNode("AXGroup", label: "Answer with one click: Allow once, Deny", children: [allow, deny])
+        XCTAssertNil(DuetPermission.card(in: AXNode("AXGroup", children: [choices])))
+    }
+
     func testDuetUsageFooterPreservesNoticeWithoutTreatingItAsAMessageOrAnswer() {
         let reply = DuetHistory.Row(
             node: AXNode("AXStaticText", label: "Claude, 2 of 2", text: "Finished."),

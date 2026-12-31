@@ -3,6 +3,29 @@ import XCTest
 @testable import AgentUI
 
 final class DuetReadingTests: XCTestCase {
+    func testDuetPermissionAppearsInAttentionAndOffersNativeReviewOnly() throws {
+        let now = Date()
+        var state = AgentState(identity: .duet)
+        state.link = .readable
+        state.cards = [
+            CardState(
+                card: ActionCard(
+                    id: "duet-permission.example", kind: .approval,
+                    title: "Duet requests permission", body: "Read the sample calendar", options: []),
+                firstSeenAt: now)
+        ]
+        let waiting = AttentionRules.derive(state)
+        XCTAssertEqual(waiting.map(\.kind), [.approval])
+        let presenter = Presenter(now: now)
+        let home = presenter.home(agents: [state], waiting: waiting, unknown: [])
+        let conversation = presenter.conversation(state, showsFunctions: false)
+        for cards in [home.cards, conversation.cards] {
+            let card = try XCTUnwrap(cards.first)
+            XCTAssertEqual(card.body, "Read the sample calendar")
+            XCTAssertEqual(card.buttons.map(\.action), [.openVendor(.duet)])
+        }
+    }
+
     func testDuetLinkReferenceShowsOnlyLinksOutsideTheTranscript() {
         let now = Date()
         let inline = MessageBlock.paragraph([MessageSpan("Source in the reply")])

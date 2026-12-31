@@ -116,10 +116,11 @@ public actor DuetChannelDirectory {
             guard matches.count < 2 else { return .failure(AgentFailure(.ambiguousControl)) }
             if let match = matches.first {
                 if case .success(let page) = DuetWindow.read(channel: channel.slug, includeHistory: false),
-                    page.window == match, page.working || page.composerDraft != nil
+                    page.window == match, page.working || page.composerDraft != nil || !page.permissionRequests.isEmpty
                 {
                     if let previous, previous.window == page.window, previous.composer == page.composer,
-                        previous.composerDraft == page.composerDraft, previous.working == page.working
+                        previous.composerDraft == page.composerDraft, previous.working == page.working,
+                        previous.permissionRequests.map(\.id) == page.permissionRequests.map(\.id)
                     {
                         return .success(())
                     }

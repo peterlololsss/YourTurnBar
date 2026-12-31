@@ -135,9 +135,10 @@ public actor DuetConversation: AgentBackend {
                 workingSince = nil
                 activity = .unknown
             }
+            let permissions = page.permissionRequests
             let current = page.question.map(card)
             let unreadRows = page.history.hasUnreadRows
-            var cards = current.map { [$0] } ?? []
+            var cards = permissions + (current.map { [$0] } ?? [])
             if current == nil, !page.history.replyLabels.isEmpty {
                 cards.append(
                     DuetHistory.reference(
@@ -157,11 +158,11 @@ public actor DuetConversation: AgentBackend {
                 agent: identity.id, capturedAt: now, nextReadingBy: next, link: link,
                 capabilities: capabilities(true), activity: activity, messages: window,
                 cards: cards,
-                sendGate: page.history.hasUnverifiedControls && !page.working && draft == ""
+                sendGate: !permissions.isEmpty || page.history.hasUnverifiedControls && !page.working && draft == ""
                     ? .unavailable
                     : Self.sendGate(workingSince: workingSince, draft: draft), blockers: blockers)
             reading.sourceProcessID = historyPID
-            if !page.working, page.hasVisualOrder, !unreadRows, page.history.releaseReply != nil {
+            if !page.working, page.hasVisualOrder, !unreadRows, permissions.isEmpty, page.history.releaseReply != nil {
                 if queueSnapshot?.matches(page) != true {
                     queueSnapshot = QueueSnapshot(window: page.window, messages: page.messages)
                 }
@@ -278,7 +279,8 @@ public actor DuetConversation: AgentBackend {
     }
 
     private static func canSend(in page: DuetWindow) -> Bool {
-        !page.history.hasUnreadRows && !page.history.hasReplyControls && !page.history.hasUnverifiedControls
+        page.permissionRequests.isEmpty && !page.history.hasUnreadRows && !page.history.hasReplyControls
+            && !page.history.hasUnverifiedControls
     }
 
     private func clearOwnDraft(page: DuetWindow, composer: AXElement, text: String) -> Bool {
