@@ -1,7 +1,7 @@
 import AgentUI
 import AppKit
 
-/// Our menu bar item. Four shapes, all template images.
+/// Our menu bar item, using the proactive-agent glyph in each state.
 @MainActor
 final class StatusIcon: NSObject {
     /// The user clicked the item.
@@ -54,22 +54,15 @@ final class StatusIcon: NSObject {
     func show(_ state: IconState, words: String) {
         // Called with every reading. Setting the same image again would still draw it.
         if let shown, shown == (state, words) { return }
-        shown = (state, words)
-        var title = ""
-        let image: NSImage?
-        switch state {
-        case .quiet:
-            image = Self.symbol("square.stack.3d.up")
-        case .news:
-            image = Self.withDot(Self.symbol("square.stack.3d.up"))
-        case .needsUser(let count):
-            title = "\(count)"
-            image = Self.symbol("hand.raised.fill")
-        case .cannotRead:
-            image = Self.symbol("square.stack.3d.up.slash")
+        if shown?.state != state {
+            item.button?.image = StatusGlyph.image(for: state)
+            if case .needsUser(let count) = state {
+                item.button?.title = "\(count)"
+            } else {
+                item.button?.title = ""
+            }
         }
-        item.button?.image = image
-        item.button?.title = title
+        shown = (state, words)
         item.button?.toolTip = "YourTurnBar: " + words
         item.button?.setAccessibilityLabel("YourTurnBar, " + words)
     }
@@ -92,26 +85,6 @@ final class StatusIcon: NSObject {
         guard now - lastClick > 0.3 else { return }
         lastClick = now
         body()
-    }
-
-    private static func symbol(_ name: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
-        image?.isTemplate = true
-        return image
-    }
-
-    private static func withDot(_ base: NSImage?) -> NSImage? {
-        guard let base else { return nil }
-        let size = NSSize(width: base.size.width + 5, height: base.size.height)
-        let image = NSImage(size: size, flipped: false) { _ in
-            base.draw(in: NSRect(origin: .zero, size: base.size))
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: NSRect(x: size.width - 6, y: size.height - 6.5, width: 6, height: 6)).fill()
-            return true
-        }
-        image.isTemplate = true
-        return image
     }
 }
 

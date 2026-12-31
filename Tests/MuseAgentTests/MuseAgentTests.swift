@@ -436,6 +436,30 @@ final class MuseAgentTests: XCTestCase {
         XCTAssertEqual(MuseRecognizer.key("Go on? [[pick-list:x y]]"), MuseRecognizer.key("Go on?"))
     }
 
+    func testHostedWidgetHasNoPendingAction() throws {
+        let widget = "[[hatch_widget:widget-123]]"
+        let archived = "Summary. " + widget
+        let reading = read(page(asked() + flat("Assistant message: " + archived, 4)))
+        XCTAssertTrue(reading.cards.isEmpty)
+        XCTAssertEqual(reading.turns?.last?.text, archived)
+        let turn = try XCTUnwrap(reading.turns?.last)
+        let shown = MuseWidgetReference.presentation(text: turn.text, layout: turn.layout)
+        XCTAssertEqual(shown.text, "Summary. [Interactive widget in Muse]")
+        XCTAssertTrue(read(self.page(asked() + flat("Assistant message: " + widget, 4))).cards.isEmpty)
+
+        let reply = read(self.page(asked() + flat("Assistant message: Continue? " + widget + " [[quick_reply:ab]]", 4)))
+        XCTAssertEqual(reply.cards.map(\.card.kind), [.handOff])
+        XCTAssertTrue(reply.cards.first?.showsMessage == true)
+
+        let nativeLayout = MessageLayout([.paragraph([MessageSpan("See "), MessageSpan(widget)]), .code(widget, language: nil)])
+        let native = MuseWidgetReference.presentation(text: "See " + widget, layout: nativeLayout)
+        XCTAssertEqual(
+            native.layout?.blocks,
+            [.paragraph([MessageSpan("See "), MessageSpan("[Interactive widget in Muse]")]), .code(widget, language: nil)])
+        let literal = MessageLayout([.paragraph([MessageSpan(widget, code: true)])])
+        XCTAssertEqual(MuseWidgetReference.presentation(text: widget, layout: literal).layout, literal)
+    }
+
     func testACodeWithoutButtonsIsLeftToMuse() {
         let reply = read(page(asked() + flat("Assistant message: Shall I **go on**? [[quick_reply:ab]]", 4)))
         XCTAssertEqual(

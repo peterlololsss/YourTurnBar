@@ -630,6 +630,11 @@ struct Presenter {
         return result
     }
 
+    private func messagePresentation(_ item: ConversationItem, agent: AgentID) -> (text: String, layout: MessageLayout?) {
+        guard agent == .muse, item.author == .agent else { return (item.text, item.layout) }
+        return MuseWidgetReference.presentation(text: item.text, layout: item.layout)
+    }
+
     private func row(_ state: AgentState, number: Int, items: [CardModel]) -> RowModel {
         let isOff = Self.isOff(state)
         let line: String
@@ -641,7 +646,9 @@ struct Presenter {
                 : state.lastReadAt.map { "Last read " + Wording.ago($0, now: now, inSentence: true) }
                     ?? "Not read since YourTurnBar started"
         } else if let last = state.items.last {
-            line = (last.author == .user ? "You: " : "") + last.text.replacingOccurrences(of: "\n", with: " ")
+            line =
+                (last.author == .user ? "You: " : "")
+                + messagePresentation(last, agent: state.id).text.replacingOccurrences(of: "\n", with: " ")
         } else {
             line = Self.isMenuOnly(state) ? "Menu functions only" : state.link == .connecting ? " " : Self.noRecord
         }
@@ -711,7 +718,7 @@ struct Presenter {
             guard let item = state.items.first(where: { $0.id == attention.itemID }) else { return nil }
             model.kind = "Question"
             model.tone = .neutral
-            model.body = item.text
+            model.body = messagePresentation(item, agent: state.id).text
             model.bodyLineLimit = 6
             model.buttons = [
                 PanelButton(id: id + "/reply", title: "Reply", action: .openAgent(state.id)),
@@ -767,6 +774,9 @@ struct Presenter {
         model.isChoice = card.kind == .choice
         model.isQuickReply = model.isChoice && card.isQuickReply
         if model.usesSharedCardStyle && card.kind != .approval { model.bodyLayout = card.bodyLayout }
+        if state.id == .muse {
+            (model.body, model.bodyLayout) = MuseWidgetReference.presentation(text: model.body, layout: model.bodyLayout)
+        }
         // Where the vendor waits only so long, seconds count.
         model.age =
             !shown.isTimeKnown
@@ -1086,8 +1096,10 @@ struct Presenter {
         model.top = top
         let question = state.attention.first { $0.kind == .question }?.itemID
         model.messages = state.items.suffix(Self.messageLimit).map { item in
-            MessageModel(
-                id: item.id, author: item.author, text: item.text, layout: item.layout, seenAt: item.seenAt, isTimeKnown: item.isTimeKnown,
+            let shown = messagePresentation(item, agent: state.id)
+            return MessageModel(
+                id: item.id, author: item.author, text: shown.text, layout: shown.layout, seenAt: item.seenAt,
+                isTimeKnown: item.isTimeKnown,
                 delivery: delivery(item, state), isOpenQuestion: item.id == question)
         }
         for index in model.messages.indices.dropFirst() {

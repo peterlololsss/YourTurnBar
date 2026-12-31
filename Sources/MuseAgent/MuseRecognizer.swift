@@ -32,19 +32,22 @@ struct MuseTurn: Equatable {
 /// `[[name:argument]]` in the Markdown form of a message. This says what Muse means, so it comes before every
 /// conclusion from the place of a button.
 struct MuseCode: Equatable {
-    enum Kind { case quickReply, unknown }
+    enum Kind { case quickReply, widget, unknown }
     var name: String
     var argument: String
     /// All that were ever seen. The argument of a quick reply is an id, not the words of its buttons.
     private static let known: [String: Kind] = ["quick_reply": .quickReply]
-    var kind: Kind { Self.known[name] ?? .unknown }
+    var kind: Kind {
+        if name == MuseWidgetReference.name, MuseWidgetReference.isValidID(argument) { return .widget }
+        return Self.known[name] ?? .unknown
+    }
     var raw: String { "[[\(name):\(argument)]]" }
 
     private static let pattern = try! NSRegularExpression(
         pattern: #"(?s)```.*?(?:```|\z)|`[^`\n]*`|\[\[([A-Za-z][A-Za-z0-9_-]*):([^\]]*)\]\]"#)
 
-    /// The codes and the Markdown without those that are known. An unknown one stays readable. In a piece of
-    /// code the same signs are only text.
+    /// Only quick replies are stripped here. Widget references stay in the message and are formatted for display.
+    /// In a piece of code the same signs are only text.
     static func split(_ markdown: String) -> (codes: [MuseCode], rest: String) {
         let text = markdown as NSString
         var codes: [MuseCode] = [], rest = "", end = 0
@@ -52,7 +55,7 @@ struct MuseCode: Equatable {
         where match.range(at: 1).location != NSNotFound {
             let code = MuseCode(name: text.substring(with: match.range(at: 1)), argument: text.substring(with: match.range(at: 2)))
             codes.append(code)
-            guard code.kind != .unknown else { continue }
+            guard code.kind == .quickReply else { continue }
             rest += text.substring(with: NSRange(location: end, length: match.range.location - end))
             end = match.range.location + match.range.length
         }
@@ -865,8 +868,9 @@ enum MuseRecognizer {
     /// The Markdown form says that Muse offers something here, but not with which words, and it has no buttons.
     private static func coded(_ block: AXNode, id: String) -> MuseCard? {
         let codes = codes(of: block), unknown = codes.filter { $0.kind == .unknown }.map(\.raw)
-        guard !codes.isEmpty, let (_, text) = message(block) else { return nil }
         let isReply = codes.contains { $0.kind == .quickReply }
+        // A hosted widget in the transcript is a reference, with no pending action on its own.
+        guard isReply || !unknown.isEmpty, let (_, text) = message(block) else { return nil }
         return MuseCard(
             card: ActionCard(
                 id: id, kind: .handOff, title: "", body: isReply ? text : unknown.joined(separator: "\n"), options: [],
